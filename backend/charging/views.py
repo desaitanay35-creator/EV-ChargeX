@@ -41,7 +41,7 @@ class ChargerListCreateView(generics.ListCreateAPIView):
         power = serializer.validated_data.get("power_output_kw")
         price = serializer.validated_data.get("price_per_kwh")
 
-        if user.role == "OPERATOR" and station.operator != user:
+        if user.role == "OPERATOR" and station.operator and station.operator != user:
             raise ValidationError({"station": "You can only create chargers for your assigned stations."})
 
         if Charger.objects.filter(charger_number=charger_number).exists():
@@ -149,13 +149,20 @@ class ChargingSessionListCreateView(generics.ListAPIView):
             "booking",
             "vehicle",
             "booking__user"
-        )
+        ).order_by("-created_at")
 
         if user.role == "ADMIN":
-            return qs.all()
+            filtered_qs = qs.all()
         elif user.role == "OPERATOR":
-            return qs.filter(charger__station__operator=user)
-        return qs.filter(booking__user=user)
+            filtered_qs = qs.filter(charger__station__operator=user)
+        else:
+            filtered_qs = qs.filter(booking__user=user)
+
+        # Performance optimization: Include all ACTIVE sessions + recent 200 completed sessions
+        active_ids = list(filtered_qs.filter(session_status="ACTIVE").values_list("id", flat=True))
+        recent_ids = list(filtered_qs.exclude(session_status="ACTIVE").values_list("id", flat=True)[:200])
+        combined_ids = set(active_ids + recent_ids)
+        return filtered_qs.filter(id__in=combined_ids)
 
 
 class ChargingSessionDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -363,7 +370,7 @@ def stop_charging(request):
         Notification.objects.create(
             user=session.booking.user,
             title="Charging Completed",
-            message=f"Charging completed. Energy: {energy_delivered:.2f} kWh, Cost: ₹{cost:.2f}",
+            message=f"Charging completed. Energy: {energy_delivered:.2f} kWh, Cost: Rs. {cost:.2f}",
             notification_type="CHARGING"
         )
 

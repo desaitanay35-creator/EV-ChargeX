@@ -3,6 +3,7 @@ import {
   FaCalendarAlt,
   FaCar,
   FaChartBar,
+  FaChartLine,
   FaChargingStation,
   FaCreditCard,
   FaMapMarkedAlt,
@@ -34,6 +35,7 @@ const userItems = [
 const operatorItems = [
   ["Dashboard", "/operator/dashboard", <FaChartBar />],
   ["Stations", "/operator/stations", <FaMapMarkedAlt />],
+  ["Demand Forecast", "/operator/demand-forecast", <FaChartLine />],
   ["Chargers", "/operator/chargers", <FaPlug />],
   ["Bookings", "/operator/bookings", <FaCalendarAlt />],
   ["Validate QR", "/operator/validate-qr", <FaQrcode />],
@@ -41,6 +43,7 @@ const operatorItems = [
   ["Reports", "/operator/reports", <FaBolt />],
   ["Profile", "/profile", <FaUser />],
 ];
+
 
 const adminItems = [
   ["Dashboard", "/system-admin/dashboard", <FaChartBar />],

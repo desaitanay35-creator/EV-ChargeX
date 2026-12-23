@@ -2,7 +2,7 @@ import { useCallback, useMemo, useState } from "react";
 import { FaCalendarAlt, FaCar, FaClock, FaEye, FaPlug, FaQrcode, FaRoad, FaUser } from "react-icons/fa";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
-import { EmptyState, ErrorState, LoadingState, Modal, PageHeader, StatusBadge } from "../../components/ui/UI";
+import { EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, StatusBadge } from "../../components/ui/UI";
 import useResource from "../../hooks/useResource";
 import { getApiError } from "../../services/api";
 import evService, { toList } from "../../services/evService";

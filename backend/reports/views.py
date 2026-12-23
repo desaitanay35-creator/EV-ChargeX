@@ -15,7 +15,7 @@ from stations.models import Station
 from trips.models import Trip
 from users.models import User
 from vehicles.models import Vehicle
-from users.permissions import IsOperator
+from users.permissions import IsOperatorOrAdmin
 
 
 def get_user_report_data(user, range_param="all"):
@@ -133,7 +133,10 @@ def get_operator_report_data(operator_user, range_param="30d"):
     """
     Computes comprehensive operational analytics for an operator across assigned stations.
     """
-    assigned_stations = Station.objects.filter(operator=operator_user)
+    if operator_user.role == "ADMIN":
+        assigned_stations = Station.objects.all()
+    else:
+        assigned_stations = Station.objects.filter(operator=operator_user)
 
     if not assigned_stations.exists():
         return {
@@ -341,7 +344,7 @@ def user_dashboard(request):
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated, IsOperator])
+@permission_classes([IsAuthenticated, IsOperatorOrAdmin])
 def operator_dashboard(request):
     range_param = request.GET.get("range", "30d")
     data = get_operator_report_data(request.user, range_param)

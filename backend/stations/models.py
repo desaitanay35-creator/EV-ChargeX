@@ -112,8 +112,9 @@ class Station(models.Model):
     )
 
     availability_is_live = models.BooleanField(
-        default=False
+        default=True
     )
+
 
     is_locally_verified = models.BooleanField(
         default=False

@@ -1,7 +1,7 @@
 from decimal import Decimal
-from datetime import timedelta
+from datetime import timedelta, datetime
 from django.db.models import Count, Sum, Value, Q, Exists, OuterRef
-from django.db.models.functions import Coalesce, TruncDay, TruncMonth
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from users.models import User
@@ -116,8 +116,9 @@ def get_admin_period_summary(range_value="6m"):
     session_qs = ChargingSession.objects.filter(session_status="COMPLETED")
 
     if start_date:
-        payment_qs = payment_qs.filter(created_at__date__gte=start_date)
-        session_qs = session_qs.filter(created_at__date__gte=start_date)
+        start_datetime = timezone.make_aware(datetime.combine(start_date, datetime.min.time()))
+        payment_qs = payment_qs.filter(created_at__gte=start_datetime)
+        session_qs = session_qs.filter(created_at__gte=start_datetime)
 
     period_revenue = payment_qs.aggregate(
         total=Coalesce(Sum("amount"), Value(Decimal("0.00")))
@@ -207,46 +208,88 @@ def get_admin_active_sessions():
 def get_admin_revenue_trend(range_value="6m"):
     today = timezone.localdate()
 
-    if range_value in ["7d", "30d"]:
-        days = 7 if range_value == "7d" else 30
-        start_date = today - timedelta(days=days)
-        trunc_func = TruncDay
-        date_format = "%Y-%m-%d"
+    if range_value == "7d":
+        start_date = today - timedelta(days=6)
+        dates_list = [(start_date + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+        get_key = lambda dt: timezone.localdate(dt).strftime("%Y-%m-%d")
+    elif range_value == "30d":
+        start_date = today - timedelta(days=29)
+        dates_list = [(start_date + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(30)]
+        get_key = lambda dt: timezone.localdate(dt).strftime("%Y-%m-%d")
     elif range_value == "3m":
-        start_date = today - timedelta(days=90)
-        trunc_func = TruncMonth
-        date_format = "%Y-%m"
+        months = []
+        year, month = today.year, today.month
+        for _ in range(3):
+            months.append(f"{year:04d}-{month:02d}")
+            month -= 1
+            if month == 0:
+                month = 12
+                year -= 1
+        dates_list = sorted(months)
+        start_date = datetime.strptime(dates_list[0] + "-01", "%Y-%m-%d").date()
+        get_key = lambda dt: timezone.localdate(dt).strftime("%Y-%m")
     elif range_value == "12m":
-        start_date = today - timedelta(days=365)
-        trunc_func = TruncMonth
-        date_format = "%Y-%m"
+        months = []
+        year, month = today.year, today.month
+        for _ in range(12):
+            months.append(f"{year:04d}-{month:02d}")
+            month -= 1
+            if month == 0:
+                month = 12
+                year -= 1
+        dates_list = sorted(months)
+        start_date = datetime.strptime(dates_list[0] + "-01", "%Y-%m-%d").date()
+        get_key = lambda dt: timezone.localdate(dt).strftime("%Y-%m")
     elif range_value == "all":
+        dates_list = None
         start_date = None
-        trunc_func = TruncMonth
-        date_format = "%Y-%m"
-    else:  # default 6m
-        start_date = today - timedelta(days=180)
-        trunc_func = TruncMonth
-        date_format = "%Y-%m"
+        get_key = lambda dt: timezone.localdate(dt).strftime("%Y-%m")
+    else:  # default '6m'
+        months = []
+        year, month = today.year, today.month
+        for _ in range(6):
+            months.append(f"{year:04d}-{month:02d}")
+            month -= 1
+            if month == 0:
+                month = 12
+                year -= 1
+        dates_list = sorted(months)
+        start_date = datetime.strptime(dates_list[0] + "-01", "%Y-%m-%d").date()
+        get_key = lambda dt: timezone.localdate(dt).strftime("%Y-%m")
 
     qs = Payment.objects.filter(payment_status="SUCCESS")
     if start_date:
-        qs = qs.filter(created_at__date__gte=start_date)
+        start_datetime = timezone.make_aware(datetime.combine(start_date, datetime.min.time()))
+        qs = qs.filter(Q(paid_at__gte=start_datetime) | Q(paid_at__isnull=True, created_at__gte=start_datetime))
 
-    trend_qs = qs.annotate(
-        period=trunc_func("created_at")
-    ).values("period").annotate(
-        total_revenue=Sum("amount"),
-        count=Count("id")
-    ).order_by("period")
+    payments_data = list(qs.values("paid_at", "created_at", "amount"))
+
+    trend_dict = {}
+    if dates_list:
+        for k in dates_list:
+            trend_dict[k] = {"revenue": Decimal("0.00"), "count": 0}
+
+    for p in payments_data:
+        dt = p["paid_at"] or p["created_at"]
+        if not dt:
+            continue
+        key = get_key(dt)
+        if dates_list and key not in trend_dict:
+            continue
+        if key not in trend_dict:
+            trend_dict[key] = {"revenue": Decimal("0.00"), "count": 0}
+        trend_dict[key]["revenue"] += p["amount"]
+        trend_dict[key]["count"] += 1
+
+    sorted_trend = sorted(trend_dict.items())
 
     return [
         {
-            "date": item["period"].strftime(date_format) if item["period"] else None,
-            "revenue": str(item["total_revenue"] or Decimal("0.00")),
-            "count": item["count"]
+            "date": key,
+            "revenue": str(val["revenue"]),
+            "count": val["count"]
         }
-        for item in trend_qs
+        for key, val in sorted_trend
     ]
 
 
@@ -426,9 +469,10 @@ def get_admin_system_alerts():
 
     # 8. Failed payments in past 30 days
     thirty_days_ago = today - timedelta(days=30)
+    thirty_days_ago_dt = timezone.make_aware(datetime.combine(thirty_days_ago, datetime.min.time()))
     failed_payments_cnt = Payment.objects.filter(
         payment_status="FAILED",
-        created_at__date__gte=thirty_days_ago
+        created_at__gte=thirty_days_ago_dt
     ).count()
 
     if failed_payments_cnt > 0:
@@ -445,9 +489,10 @@ def get_admin_system_alerts():
 
     # 9. Interrupted sessions in past 7 days
     seven_days_ago = today - timedelta(days=7)
+    seven_days_ago_dt = timezone.make_aware(datetime.combine(seven_days_ago, datetime.min.time()))
     interrupted_cnt = ChargingSession.objects.filter(
         session_status="INTERRUPTED",
-        created_at__date__gte=seven_days_ago
+        created_at__gte=seven_days_ago_dt
     ).count()
 
     if interrupted_cnt > 0:

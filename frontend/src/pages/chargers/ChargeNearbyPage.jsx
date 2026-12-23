@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { FaBolt, FaCar, FaCrosshairs, FaFilter, FaMapMarkerAlt, FaRoute, FaSearch, FaStar } from "react-icons/fa";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FaBolt, FaCar, FaCheckCircle, FaClock, FaCompass, FaCrosshairs, FaExclamationTriangle, FaExternalLinkAlt, FaMapMarkerAlt, FaRoute, FaStopCircle } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 
@@ -11,7 +11,22 @@ import evService, { toList } from "../../services/evService";
 import routeService from "../../services/routeService";
 import locationService from "../../services/locationService";
 import { isConnectorCompatible } from "../../utils/connectorCompatibility";
-import { calculateDistanceKm } from "../../utils/geo";
+import { calculateDistanceKm, isValidCoordinate } from "../../utils/geo";
+
+function getDistanceMeters(lat1, lon1, lat2, lon2) {
+  if (!isValidCoordinate(lat1, lon1) || !isValidCoordinate(lat2, lon2)) return Infinity;
+  const R = 6371e3;
+  const φ1 = (lat1 * Math.PI) / 180;
+  const φ2 = (lat2 * Math.PI) / 180;
+  const Δφ = ((lat2 - lat1) * Math.PI) / 180;
+  const Δλ = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(Δφ / 2) * Math.sin(Δφ / 2) +
+    Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
 
 const DEFAULT_LAT = 23.0225; // Default Ahmedabad center if no GPS
 const DEFAULT_LNG = 72.5714;
@@ -46,6 +61,131 @@ function ChargeNearbyPage() {
   const [selectedStation, setSelectedStation] = useState(null);
   const [osrmRoute, setOsrmRoute] = useState(null);
   const [calculatingRoute, setCalculatingRoute] = useState(false);
+
+  // Live Navigation State
+  const [isNavigating, setIsNavigating] = useState(false);
+  const [livePos, setLivePos] = useState(null);
+  const [navGeoError, setNavGeoError] = useState("");
+  const [reachedStation, setReachedStation] = useState(false);
+  const lastNavRoutedPos = useRef(null);
+
+  // Live GPS Tracking Watcher
+  useEffect(() => {
+    let watchId = null;
+
+    if (isNavigating) {
+      if (navigator.geolocation) {
+        watchId = navigator.geolocation.watchPosition(
+          (pos) => {
+            const newPos = {
+              lat: pos.coords.latitude,
+              lng: pos.coords.longitude,
+              name: "Current GPS Position",
+            };
+            setLivePos(newPos);
+            setUserLocation(newPos);
+            setNavGeoError("");
+          },
+          (err) => {
+            let msg = "GPS location error during navigation.";
+            if (err.code === err.PERMISSION_DENIED) msg = "Location permission denied.";
+            else if (err.code === err.POSITION_UNAVAILABLE) msg = "Position unavailable.";
+            else if (err.code === err.TIMEOUT) msg = "GPS timeout.";
+            setNavGeoError(msg);
+          },
+          { enableHighAccuracy: true, timeout: 15000, maximumAge: 5000 }
+        );
+      } else {
+        setNavGeoError("Browser does not support geolocation.");
+      }
+    }
+
+    return () => {
+      if (watchId !== null && navigator.geolocation) {
+        navigator.geolocation.clearWatch(watchId);
+      }
+    };
+  }, [isNavigating]);
+
+  // Dynamic Live OSRM Re-Routing during Navigation
+  useEffect(() => {
+    if (!isNavigating || !livePos || !selectedStation) return;
+
+    if (lastNavRoutedPos.current) {
+      const movedM = getDistanceMeters(
+        lastNavRoutedPos.current.lat,
+        lastNavRoutedPos.current.lng,
+        livePos.lat,
+        livePos.lng
+      );
+      if (movedM < 30) return;
+    }
+
+    let isSubscribed = true;
+    const fetchRoute = async () => {
+      try {
+        setCalculatingRoute(true);
+        const res = await routeService.getDrivingRoute({
+          originLatitude: livePos.lat,
+          originLongitude: livePos.lng,
+          destinationLatitude: selectedStation.lat,
+          destinationLongitude: selectedStation.lng,
+        });
+        if (isSubscribed && res) {
+          setOsrmRoute(res);
+          lastNavRoutedPos.current = livePos;
+        }
+      } catch (err) {
+        console.warn("OSRM Navigation error:", err);
+      } finally {
+        if (isSubscribed) setCalculatingRoute(false);
+      }
+    };
+
+    fetchRoute();
+    return () => {
+      isSubscribed = false;
+    };
+  }, [isNavigating, livePos, selectedStation]);
+
+  // Geofenced Arrival Check (within 200m)
+  useEffect(() => {
+    if (isNavigating && livePos && selectedStation) {
+      const distM = getDistanceMeters(
+        livePos.lat,
+        livePos.lng,
+        selectedStation.lat,
+        selectedStation.lng
+      );
+      if (distM <= 200) {
+        setReachedStation(true);
+      } else {
+        setReachedStation(false);
+      }
+    } else {
+      setReachedStation(false);
+    }
+  }, [isNavigating, livePos, selectedStation]);
+
+  const handleStartNavigation = (station) => {
+    setSelectedStation(station);
+    setIsNavigating(true);
+    lastNavRoutedPos.current = null;
+    toast.success(`Started live navigation to ${station.station_name}!`);
+    handleViewRoute(station);
+  };
+
+  const handleStopNavigation = () => {
+    setIsNavigating(false);
+    setLivePos(null);
+    setReachedStation(false);
+    toast.info("Live navigation stopped.");
+  };
+
+  const googleMapsUrl = useMemo(() => {
+    if (!userLocation || !selectedStation) return "#";
+    return `https://www.google.com/maps/dir/?api=1&origin=${userLocation.lat},${userLocation.lng}&destination=${selectedStation.lat},${selectedStation.lng}&travelmode=driving`;
+  }, [userLocation, selectedStation]);
 
   // Synchronize initial vehicle
   useEffect(() => {
@@ -161,7 +301,7 @@ function ChargeNearbyPage() {
         if (st.distanceKm > selectedRadius) return false;
         if (!showAllStations) {
           if (st.status !== "OPEN") return false;
-          if (st.availableCompatibleCount === 0) return false;
+          if (st.compatibleChargersCount === 0) return false;
         }
         return true;
       })
@@ -184,10 +324,12 @@ function ChargeNearbyPage() {
     setOsrmRoute(null);
 
     try {
-      const res = await routeService.getDrivingRoute(
-        { lat: userLocation.lat, lng: userLocation.lng },
-        { lat: station.lat, lng: station.lng }
-      );
+      const res = await routeService.getDrivingRoute({
+        originLatitude: userLocation.lat,
+        originLongitude: userLocation.lng,
+        destinationLatitude: station.lat,
+        destinationLongitude: station.lng,
+      });
       if (res) {
         setOsrmRoute(res);
         toast.success(`Driving route: ${res.distance_km} km (${res.duration_minutes} min)`);
@@ -213,49 +355,72 @@ function ChargeNearbyPage() {
   if (error) return <ErrorState message={error} onRetry={refresh} />;
 
   return (
-    <section className="charge-nearby-container" style={{ padding: "16px 0" }}>
+    <section className="charge-nearby-page">
       <PageHeader
         eyebrow="Direct Charging Discovery"
-        title="Charge nearby"
+        title="Charge Nearby"
         description="Find an available compatible charger near your current location without planning a road trip."
       />
 
-      {/* Top Filter Bar: Vehicle, Location & Controls */}
-      <div className="nearby-controls-card" style={{ background: "var(--surface-dark)", padding: "20px", borderRadius: "12px", marginBottom: "20px", border: "1px solid var(--border-color)" }}>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "16px", alignItems: "end" }}>
-          
-          {/* Vehicle Selector */}
-          <Field label="Select Vehicle (Required for Connector Match)" full>
+      {/* 1. Search & Filter Panel */}
+      <div className="charge-nearby-filter-panel">
+        
+        {/* Vehicle Selector Panel */}
+        <div className="vehicle-selector-panel">
+          <div className="vehicle-selector-header">
+            <FaCar style={{ color: "var(--primary, #ff5722)" }} /> Selected Vehicle (Connector Matching)
+          </div>
+
+          <Field full>
             <select
               value={selectedVehicleId}
               onChange={(e) => setSelectedVehicleId(e.target.value)}
-              style={{ width: "100%", padding: "10px", borderRadius: "6px", background: "var(--surface-light)", color: "var(--text-primary)", border: "1px solid var(--border-color)" }}
+              style={{ width: "100%", padding: "10px 14px", borderRadius: "10px", background: "rgba(14, 23, 36, 0.9)", color: "#f8fafc", border: "1px solid rgba(148, 163, 184, 0.2)" }}
             >
-              {data.vehicles.map((v) => (
+              {(data?.vehicles || []).map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.brand} {v.model} ({v.registration_number}) · Connector: {v.connector_type} ({v.current_battery_percentage}%)
+                  {v.brand} {v.model} ({v.registration_number}) — Connector: {v.connector_type} ({v.current_battery_percentage}%)
                 </option>
               ))}
             </select>
           </Field>
 
-          {/* Location Action & Search */}
-          <div className="location-control-block">
-            <label style={{ fontSize: "0.85rem", color: "var(--text-muted)", display: "block", marginBottom: "6px" }}>Location Source</label>
-            <div style={{ display: "flex", gap: "8px" }}>
+          {selectedVehicle && (
+            <div className="vehicle-chip-bar">
+              <div className="vehicle-chip-item">
+                <span>Vehicle:</span> <strong>{selectedVehicle.brand} {selectedVehicle.model}</strong>
+              </div>
+              <div className="vehicle-chip-item">
+                <span>Reg:</span> <strong>{selectedVehicle.registration_number}</strong>
+              </div>
+              <div className="vehicle-chip-badge">
+                Connector: {selectedVehicle.connector_type}
+              </div>
+              <div className="vehicle-chip-item">
+                <span>Battery:</span> <strong>{selectedVehicle.current_battery_percentage}%</strong>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Filter Controls Row Grid */}
+        <div className="charge-nearby-filters">
+          
+          {/* Location Controls */}
+          <Field label="Location Source">
+            <div className="location-control-group">
               <button
                 className="secondary-button"
                 onClick={handleUseCurrentLocation}
                 disabled={locating}
                 type="button"
-                style={{ flexShrink: 0 }}
               >
                 <FaCrosshairs /> {locating ? "Locating..." : "Use My Location"}
               </button>
 
-              <div style={{ flexGrow: 1 }}>
+              <div style={{ flexGrow: 1, minWidth: "160px" }}>
                 <LocationDropdown
-                  placeholder="Search city/area manually..."
+                  placeholder="Search city or area..."
                   value={manualQuery}
                   onChange={setManualQuery}
                   onSelectLocation={(loc) => {
@@ -268,121 +433,215 @@ function ChargeNearbyPage() {
                 />
               </div>
             </div>
-          </div>
+          </Field>
 
-          {/* Radius & Sort Selectors */}
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
-            <Field label="Search Radius">
-              <select value={selectedRadius} onChange={(e) => setSelectedRadius(Number(e.target.value))}>
-                <option value={5}>5 km</option>
-                <option value={10}>10 km (Default)</option>
-                <option value={25}>25 km</option>
-                <option value={50}>50 km</option>
-              </select>
-            </Field>
+          {/* Radius Selector */}
+          <Field label="Search Radius">
+            <select value={selectedRadius} onChange={(e) => setSelectedRadius(Number(e.target.value))}>
+              <option value={5}>5 km</option>
+              <option value={10}>10 km (Default)</option>
+              <option value={25}>25 km</option>
+              <option value={50}>50 km</option>
+            </select>
+          </Field>
 
-            <Field label="Sort By">
-              <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
-                <option value="nearest">Nearest</option>
-                <option value="available">Most Available Chargers</option>
-                <option value="rated">Highest Rated</option>
-                <option value="power">Fastest Charger (kW)</option>
-                <option value="price">Lowest Price per kWh</option>
-              </select>
-            </Field>
-          </div>
-
+          {/* Sort Selector */}
+          <Field label="Sort By">
+            <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+              <option value="nearest">Nearest First</option>
+              <option value="available">Most Available</option>
+              <option value="rated">Highest Rated</option>
+              <option value="power">Fastest kW</option>
+              <option value="price">Lowest Price</option>
+            </select>
+          </Field>
         </div>
 
-        {/* Location Status / Error Banner */}
+        {/* Active Location Card */}
         {locationError ? (
-          <div className="inline-alert error" style={{ marginTop: "16px", padding: "10px 14px", borderRadius: "6px", background: "#fef2f2", color: "#991b1b", border: "1px solid #fecaca" }}>
+          <div className="inline-alert error" style={{ padding: "10px 14px", borderRadius: "10px", background: "rgba(239, 68, 68, 0.15)", color: "#fca5a5", border: "1px solid rgba(239, 68, 68, 0.3)", fontSize: "13px" }}>
             {locationError}
           </div>
         ) : userLocation ? (
-          <div style={{ marginTop: "12px", fontSize: "0.9rem", color: "var(--text-muted)", display: "flex", alignItems: "center", gap: "6px" }}>
-            <FaMapMarkerAlt style={{ color: "#3b82f6" }} /> 
-            Active location: <strong style={{ color: "var(--text-primary)" }}>{userLocation.name}</strong> ({userLocation.lat.toFixed(4)}, {userLocation.lng.toFixed(4)})
+          <div className="active-location-card">
+            <FaMapMarkerAlt />
+            <div>
+              <span>Active location: </span>
+              <strong>{userLocation.name}</strong>{" "}
+              <small>({userLocation.lat.toFixed(4)}, {userLocation.lng.toFixed(4)})</small>
+            </div>
           </div>
         ) : null}
+
       </div>
 
-      {/* Main Grid: Station Cards + Map */}
-      <div style={{ display: "grid", gridTemplateColumns: "minmax(340px, 1fr) minmax(360px, 1.2fr)", gap: "20px" }}>
+      {/* Live Navigation Banner */}
+      {isNavigating && selectedStation && (
+        <div style={{ background: "rgba(2, 132, 199, 0.15)", border: "1px solid rgba(2, 132, 199, 0.4)", color: "#7dd3fc", padding: "16px 20px", borderRadius: "14px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <FaCompass style={{ fontSize: "1.8rem", color: "#38bdf8" }} />
+            <div>
+              <strong style={{ fontSize: "1.05rem", color: "#f0f9ff", display: "block" }}>
+                Live Navigation Active ➜ {selectedStation.station_name}
+              </strong>
+              <span style={{ fontSize: "0.85rem", color: "#bae6fd" }}>
+                {osrmRoute ? (
+                  <>Remaining Distance: <strong>{osrmRoute.distance_km} km</strong> · Est. Driving Time: <strong>{osrmRoute.duration_minutes} min</strong></>
+                ) : (
+                  "Acquiring live OSRM route..."
+                )}
+              </span>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: "10px" }}>
+            <a
+              href={googleMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="secondary-button btn-sm"
+              style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+            >
+              <FaExternalLinkAlt aria-hidden="true" /> Open Google Maps
+            </a>
+            <button
+              className="danger-button btn-sm"
+              onClick={handleStopNavigation}
+              type="button"
+              style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}
+            >
+              <FaStopCircle aria-hidden="true" /> Stop Navigation
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Geofenced Arrival Check */}
+      {reachedStation && selectedStation && (
+        <div style={{ background: "rgba(34, 197, 94, 0.2)", border: "1px solid rgba(34, 197, 94, 0.5)", color: "#86efac", padding: "16px 20px", borderRadius: "14px", display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+            <FaCheckCircle style={{ fontSize: "1.8rem", color: "#4ade80" }} />
+            <div>
+              <strong style={{ fontSize: "1.1rem", color: "#f0fdf4", display: "block" }}>You have arrived at {selectedStation.station_name}!</strong>
+              <span style={{ fontSize: "0.85rem", color: "#bbf7d0" }}>{selectedStation.address}, {selectedStation.city}</span>
+            </div>
+          </div>
+          <button
+            className="primary-button"
+            onClick={() => handleBookCharger(selectedStation)}
+            type="button"
+            style={{ background: "#16a34a" }}
+          >
+            Book Charger Now ⚡
+          </button>
+        </div>
+      )}
+
+      {/* 2. Results Header */}
+      <div className="charge-nearby-results-header">
+        <div>
+          <h2 className="results-header-title">Nearby Compatible Stations</h2>
+          <p className="results-header-sub">{filteredNearbyStations.length} stations found within {selectedRadius} km</p>
+        </div>
+
+        <label style={{ fontSize: "0.85rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "8px", color: "#cbd5e1" }}>
+          <input
+            type="checkbox"
+            checked={showAllStations}
+            onChange={(e) => setShowAllStations(e.target.checked)}
+          />
+          Show all stations (including occupied/closed)
+        </label>
+      </div>
+
+      {/* 3. Main Content Grid: Results List (Left) + Sticky Map (Right) */}
+      <div className="charge-nearby-content">
         
         {/* Left Column: Station Cards List */}
-        <div className="nearby-stations-list" style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
-          
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-            <h3 style={{ margin: 0, fontSize: "1.1rem" }}>
-              Nearby Available Stations ({filteredNearbyStations.length})
-            </h3>
-            <label style={{ fontSize: "0.85rem", cursor: "pointer", display: "flex", alignItems: "center", gap: "6px" }}>
-              <input
-                type="checkbox"
-                checked={showAllStations}
-                onChange={(e) => setShowAllStations(e.target.checked)}
-              />
-              Show all stations (including occupied/closed)
-            </label>
-          </div>
-
+        <div className="station-results-list">
           {filteredNearbyStations.length ? (
             filteredNearbyStations.map((station) => {
               const isSelected = selectedStation?.id === station.id;
+              const hasAvailableCharger = station.availableCompatibleCount > 0;
+
               return (
                 <article
                   key={station.id}
-                  className={`station-card ${isSelected ? "selected-card" : ""}`}
-                  style={{
-                    background: isSelected ? "rgba(59, 130, 246, 0.08)" : "var(--surface-dark)",
-                    border: isSelected ? "2px solid #3b82f6" : "1px solid var(--border-color)",
-                    borderRadius: "10px",
-                    padding: "16px",
-                    transition: "all 0.2s ease"
-                  }}
+                  className={`station-result-card ${isSelected ? "station-result-card--selected" : ""}`}
+                  onClick={() => setSelectedStation(station)}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: "8px" }}>
+                  {/* Header: Name, Address, Distance Badge */}
+                  <div className="station-result-header">
                     <div>
-                      <h4 style={{ margin: 0, fontSize: "1.05rem", color: "var(--text-primary)" }}>{station.station_name}</h4>
-                      <p style={{ margin: "2px 0 0 0", fontSize: "0.85rem", color: "var(--text-muted)" }}>{station.address}, {station.city}</p>
+                      <h3 className="station-result-title">{station.station_name}</h3>
+                      <p className="station-result-address">{station.address}, {station.city}</p>
                     </div>
-                    <span className="badge" style={{ background: "#3b82f620", color: "#3b82f6", padding: "4px 8px", borderRadius: "12px", fontSize: "0.8rem", fontWeight: 600 }}>
+                    <span className="station-distance-badge">
                       {station.distanceKm} km away
                     </span>
                   </div>
 
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: "12px", fontSize: "0.85rem", margin: "10px 0", color: "var(--text-primary)" }}>
-                    <div><FaBolt style={{ color: "#eab308" }} /> Available: <strong>{station.availableCompatibleCount} / {station.compatibleChargersCount}</strong></div>
-                    <div><FaCar /> Connector: <strong>{selectedVehicle?.connector_type}</strong></div>
-                    <div>Power: <strong>{station.maxPower} kW</strong></div>
-                    <div>Price: <strong>₹{station.minPrice}/kWh</strong></div>
-                    {station.rating && <div><FaStar style={{ color: "#f59e0b" }} /> <strong>{station.rating}</strong></div>}
+                  {/* Metric Chips */}
+                  <div className="station-metrics">
+                    <span className={`station-metric-chip ${hasAvailableCharger ? "available-green" : "available-red"}`}>
+                      <FaBolt /> {hasAvailableCharger ? `${station.availableCompatibleCount} / ${station.compatibleChargersCount} Available` : "No Charger Available"}
+                    </span>
+                    <span className="station-metric-chip">
+                      <FaCar /> {selectedVehicle?.connector_type}
+                    </span>
+                    <span className="station-metric-chip">
+                      Power: <strong>{station.maxPower} kW</strong>
+                    </span>
+                    <span className="station-metric-chip">
+                      Price: <strong>₹{station.minPrice}/kWh</strong>
+                    </span>
+                    {station.rating && (
+                      <span className="station-metric-chip" style={{ color: "#f59e0b" }}>
+                        ★ <strong>{station.rating}</strong>
+                      </span>
+                    )}
                   </div>
 
-                  <div style={{ display: "flex", gap: "10px", marginTop: "12px" }}>
+                  {/* Queue Wait Warning */}
+                  {station.predicted_wait_time > 0 && (
+                    <div className="station-queue-alert">
+                      <FaClock /> Estimated queue wait: <strong>{station.predicted_wait_time} minutes</strong>
+                    </div>
+                  )}
+
+                  {/* Action Buttons */}
+                  <div className="station-actions" onClick={(e) => e.stopPropagation()}>
                     <button
                       className="secondary-button btn-sm"
                       onClick={() => handleViewRoute(station)}
                       disabled={calculatingRoute && isSelected}
                       type="button"
                     >
-                      <FaRoute /> {calculatingRoute && isSelected ? "Calculating..." : "View Driving Route"}
+                      <FaRoute aria-hidden="true" /> {calculatingRoute && isSelected ? "Calculating..." : "View Route"}
+                    </button>
+
+                    <button
+                      className="primary-button btn-sm btn-nav-blue"
+                      onClick={() => handleStartNavigation(station)}
+                      type="button"
+                    >
+                      <FaCompass aria-hidden="true" /> {isNavigating && isSelected ? "Navigating Live..." : "Live Navigation"}
                     </button>
 
                     <button
                       className="primary-button btn-sm"
                       onClick={() => handleBookCharger(station)}
                       type="button"
-                      disabled={station.availableCompatibleCount === 0}
+                      disabled={!hasAvailableCharger}
+                      title={!hasAvailableCharger ? "All compatible chargers are currently occupied." : "Book charger now"}
                     >
-                      Book Charger Directly
+                      {hasAvailableCharger ? "Book Charger" : "No Charger Available"}
                     </button>
                   </div>
 
+                  {/* OSRM Driving Route Summary */}
                   {isSelected && osrmRoute && (
-                    <div style={{ marginTop: "12px", padding: "10px", background: "var(--surface-light)", borderRadius: "6px", fontSize: "0.85rem" }}>
-                      <strong>Road Route Summary:</strong> {osrmRoute.distance_km} km · Est. driving time {osrmRoute.duration_minutes} min
+                    <div style={{ marginTop: "10px", padding: "10px 14px", background: "rgba(14, 23, 36, 0.7)", borderRadius: "10px", fontSize: "12px", border: "1px solid rgba(59, 130, 246, 0.2)", color: "#cbd5e1" }}>
+                      🚗 <strong>Road Route Summary:</strong> {osrmRoute.distance_km} km · Est. driving time {osrmRoute.duration_minutes} min
                     </div>
                   )}
                 </article>
@@ -390,7 +649,7 @@ function ChargeNearbyPage() {
             })
           ) : (
             <EmptyState
-              title="No compatible available charging stations nearby"
+              title="No compatible charging stations nearby"
               message={`No OPEN stations with available ${selectedVehicle?.connector_type || ""} chargers were found within ${selectedRadius} km.`}
               action={
                 <button className="secondary-button" onClick={() => setSelectedRadius(selectedRadius * 2)} type="button">
@@ -399,16 +658,16 @@ function ChargeNearbyPage() {
               }
             />
           )}
-
         </div>
 
-        {/* Right Column: Interactive Leaflet Map */}
-        <div className="nearby-map-wrapper" style={{ height: "600px", sticky: "top 80px" }}>
+        {/* Right Column: Sticky Map Panel */}
+        <div className="charge-nearby-map-panel">
           <TripRouteMap
-            sourceLocation={userLocation ? { lat: userLocation.lat, lng: userLocation.lng, name: userLocation.name } : null}
-            destinationLocation={selectedStation ? { lat: selectedStation.lat, lng: selectedStation.lng, name: selectedStation.station_name } : null}
-            stations={filteredNearbyStations}
-            suggestedStation={selectedStation}
+            origin={userLocation ? { lat: userLocation.lat, lng: userLocation.lng, name: userLocation.name } : null}
+            destination={selectedStation ? { lat: selectedStation.lat, lng: selectedStation.lng, name: selectedStation.station_name } : null}
+            candidateStations={filteredNearbyStations}
+            selectedStationId={selectedStation?.id}
+            onSelectStation={(station) => handleViewRoute(station)}
             routeGeometry={osrmRoute?.geometry}
           />
         </div>

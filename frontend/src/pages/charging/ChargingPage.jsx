@@ -8,6 +8,7 @@ import useResource from "../../hooks/useResource";
 import { getApiError } from "../../services/api";
 import evService, { toList } from "../../services/evService";
 import { formatCurrency, formatDate, formatEnergy } from "../../utils/format";
+import { getChargerLabel, getVehicleLabel } from "../../utils/adminEntityFormatters";
 
 function ChargingPage() {
   const { role } = useAuth();
@@ -135,15 +136,15 @@ function ChargingPage() {
       {activeSessions.length ? (
         <div className="charging-grid">
           {activeSessions.map((session) => {
-            const vehicle = data.vehicles.find((item) => Number(item.id) === Number(session.vehicle));
-            const charger = data.chargers.find((item) => Number(item.id) === Number(session.charger));
+            const chargerText = getChargerLabel(session, data.chargers);
+            const vehicleText = getVehicleLabel(session, data.vehicles);
             return (
               <article className="charging-live-card" key={session.id}>
                 <div className="charging-pulse"><FaBolt /></div>
                 <div className="charging-live-heading">
                   <div>
                     <p>Session #{session.id}</p>
-                    <h2>{charger?.charger_name || `Charger #${session.charger}`}</h2>
+                    <h2>{chargerText}</h2>
                   </div>
                   <StatusBadge value="ACTIVE" />
                 </div>
@@ -155,7 +156,7 @@ function ChargingPage() {
                 <div className="entity-details-grid">
                   <div>
                     <span>Vehicle</span>
-                    <strong>{vehicle ? `${vehicle.brand} ${vehicle.model}` : `#${session.vehicle}`}</strong>
+                    <strong>{vehicleText}</strong>
                   </div>
                   <div>
                     <span>Started</span>
@@ -208,11 +209,11 @@ function ChargingPage() {
             </thead>
             <tbody>
               {previousSessions.map((session) => {
-                const vehicle = data.vehicles.find((item) => Number(item.id) === Number(session.vehicle));
+                const vehicleText = getVehicleLabel(session, data.vehicles);
                 return (
                   <tr key={session.id}>
                     <td>#{session.id}</td>
-                    <td>{vehicle ? `${vehicle.brand} ${vehicle.model}` : `Vehicle #${session.vehicle}`}</td>
+                    <td>{vehicleText}</td>
                     <td>{session.battery_before}%</td>
                     <td><strong>{session.battery_after ?? "—"}%</strong></td>
                     <td>{formatEnergy(session.energy_consumed_kwh)}</td>

@@ -17,6 +17,7 @@ import {
   FaPlus,
   FaRegHeart,
   FaRoad,
+  FaSearch,
   FaStar,
   FaTimes,
   FaTrash,
@@ -576,45 +577,51 @@ function StationsPage() {
         }
       />
 
-      {/* Active Vehicle Selector Bar — USER Only */}
+      {/* Active Vehicle Summary Card — USER Only */}
       {isUserRole && (
-        <div className="vehicle-selector-panel">
-          <div className="vehicle-selector-info">
-            <FaCar className="vehicle-icon" />
-            {data.vehicles.length ? (
+        <div className="active-vehicle-panel">
+          <div className="active-vehicle-info">
+            <div className="active-vehicle-icon-wrap">
+              <FaCar />
+            </div>
+            {selectedVehicle ? (
               <div>
-                <span className="panel-sublabel">Active Vehicle</span>
-                <div className="vehicle-select-wrap">
-                  <select
-                    aria-label="Select active vehicle for compatibility check"
-                    className="vehicle-dropdown"
-                    onChange={(e) => {
-                      setSelectedVehicleId(Number(e.target.value));
-                      setSearchParams({
-                        search: query,
-                        ...(selectedStationId ? { station: String(selectedStationId) } : {}),
-                        vehicle: e.target.value,
-                      });
-                    }}
-                    value={selectedVehicleId || ""}
-                  >
-                    {data.vehicles.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.brand} {v.model} ({v.registration_number}) · {v.connector_type} · {v.current_battery_percentage}% battery
-                      </option>
-                    ))}
-                  </select>
+                <h4 className="active-vehicle-title">{selectedVehicle.brand} {selectedVehicle.model}</h4>
+                <div className="active-vehicle-subtitle">
+                  {selectedVehicle.registration_number} · Connector: <strong>{selectedVehicle.connector_type}</strong> · Battery {selectedVehicle.current_battery_percentage}%
                 </div>
               </div>
             ) : (
               <div>
-                <span className="panel-sublabel">Active Vehicle</span>
-                <p className="no-vehicle-msg">Add a vehicle to check charger connector compatibility.</p>
+                <h4 className="active-vehicle-title">Active Vehicle</h4>
+                <div className="active-vehicle-subtitle">Add a vehicle to check charger connector compatibility.</div>
               </div>
             )}
           </div>
 
-          {!data.vehicles.length && (
+          {data?.vehicles?.length ? (
+            <div className="active-vehicle-selector">
+              <select
+                aria-label="Select active vehicle for compatibility check"
+                className="vehicle-dropdown"
+                onChange={(e) => {
+                  setSelectedVehicleId(Number(e.target.value));
+                  setSearchParams({
+                    search: query,
+                    ...(selectedStationId ? { station: String(selectedStationId) } : {}),
+                    vehicle: e.target.value,
+                  });
+                }}
+                value={selectedVehicleId || ""}
+              >
+                {(data?.vehicles || []).map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.brand} {v.model} ({v.registration_number}) — {v.connector_type} ({v.current_battery_percentage}%)
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
             <button
               className="primary-button compact-btn"
               onClick={() => navigate("/vehicles")}
@@ -626,99 +633,30 @@ function StationsPage() {
         </div>
       )}
 
-      {/* Control Toolbar */}
-      <div className="page-toolbar station-toolbar">
-        <div className="toolbar-search-group">
-          <input
-            className="toolbar-input"
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setSearchParams({
-                search: event.target.value,
-                ...(selectedStationId ? { station: String(selectedStationId) } : {}),
-                ...(selectedVehicleId ? { vehicle: String(selectedVehicleId) } : {}),
-              });
-            }}
-            placeholder="Search by station, city or address"
-            value={query}
-          />
-          <select
-            className="toolbar-select"
-            onChange={(event) => setStatusFilter(event.target.value)}
-            value={statusFilter}
-            aria-label="Filter by station status"
-          >
-            <option value="ALL">All statuses</option>
-            <option value="OPEN">Open</option>
-            <option value="CLOSED">Closed</option>
-            <option value="MAINTENANCE">Maintenance</option>
-          </select>
+      {/* Stations Filter Dashboard Panel */}
+      <div className="stations-filter-panel">
+        
+        {/* Row 1: Search Field, Use Location Button, Station Count */}
+        <div className="stations-search-row">
+          <div className="stations-search-field">
+            <FaSearch className="stations-search-icon" />
+            <input
+              className="stations-search-input"
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setSearchParams({
+                  search: event.target.value,
+                  ...(selectedStationId ? { station: String(selectedStationId) } : {}),
+                  ...(selectedVehicleId ? { vehicle: String(selectedVehicleId) } : {}),
+                });
+              }}
+              placeholder="Search station, city or address..."
+              value={query}
+            />
+          </div>
 
-          {/* Role-based Filter: Vehicle Compatibility for USER vs Connector Type for ADMIN / OPERATOR */}
-          {isUserRole ? (
-            <select
-              className="toolbar-select compatibility-select"
-              disabled={!data.vehicles.length}
-              onChange={(event) => setCompatibilityFilter(event.target.value)}
-              value={compatibilityFilter}
-              aria-label="Filter by vehicle compatibility"
-            >
-              <option value="ALL">Compatibility: All</option>
-              <option value="COMPATIBLE">Compatible now</option>
-              <option value="PARTIALLY_COMPATIBLE">Matching connector, unavailable</option>
-              <option value="NOT_COMPATIBLE">Not compatible</option>
-              <option value="UNKNOWN">Unknown</option>
-            </select>
-          ) : (
-            <select
-              className="toolbar-select connector-select"
-              onChange={(event) => setConnectorTypeFilter(event.target.value)}
-              value={connectorTypeFilter}
-              aria-label="Filter by connector type"
-            >
-              <option value="ALL">All connectors</option>
-              <option value="Type2">Type2</option>
-              <option value="CCS2">CCS2</option>
-              <option value="CHAdeMO">CHAdeMO</option>
-              <option value="GB/T">GB/T</option>
-            </select>
-          )}
-
-          {/* Sort Dropdown */}
-          <select
-            className="toolbar-select sort-select"
-            onChange={(event) => setSortBy(event.target.value)}
-            value={sortBy}
-            aria-label="Sort charging stations"
-          >
-            <option value="RECOMMENDED">Sort: Recommended</option>
-            <option value="NEAREST" disabled={!userLocation}>
-              Sort: Nearest first {!userLocation ? "(Location required)" : ""}
-            </option>
-            <option value="RATING">Sort: Highest rated</option>
-            <option value="AVAILABILITY">Sort: Most chargers available</option>
-            <option value="NAME">Sort: Name (A–Z)</option>
-          </select>
-
-          {/* Distance Radius Filter */}
-          <select
-            className="toolbar-select radius-select"
-            disabled={!userLocation}
-            onChange={(event) => setRadiusFilter(event.target.value)}
-            value={radiusFilter}
-            aria-label="Filter by distance radius"
-          >
-            <option value="ALL">Distance: All</option>
-            <option value="5">Within 5 km</option>
-            <option value="10">Within 10 km</option>
-            <option value="25">Within 25 km</option>
-            <option value="50">Within 50 km</option>
-          </select>
-        </div>
-
-        <div className="toolbar-map-controls">
           <button
-            className={`secondary-button location-btn ${locationStatus === "success" ? "active-location" : ""}`}
+            className={`secondary-button stations-location-button ${locationStatus === "success" ? "active-location" : ""}`}
             disabled={locationStatus === "locating"}
             onClick={handleRequestLocation}
             type="button"
@@ -732,7 +670,7 @@ function StationsPage() {
             <button
               className="icon-button-badge"
               onClick={handleRecenter}
-              title="Recenter to my location"
+              title="Recenter map to my location"
               type="button"
             >
               <FaCompass />
@@ -748,10 +686,103 @@ function StationsPage() {
             <FaExpand />
           </button>
 
-          <span className="toolbar-count">
-            {filteredStations.length} station{filteredStations.length === 1 ? "" : "s"}
-          </span>
+          <div className="stations-count-badge">
+            <strong>{filteredStations.length}</strong> station{filteredStations.length === 1 ? "" : "s"}
+          </div>
         </div>
+
+        {/* Row 2: 4-Column Labeled Select Grid */}
+        <div className="stations-filter-options">
+          {/* Status Filter */}
+          <div className="stations-filter-field">
+            <label htmlFor="station-status-select">Status</label>
+            <select
+              id="station-status-select"
+              onChange={(event) => setStatusFilter(event.target.value)}
+              value={statusFilter}
+              aria-label="Filter by station status"
+            >
+              <option value="ALL">All Statuses</option>
+              <option value="OPEN">Open</option>
+              <option value="CLOSED">Closed</option>
+              <option value="MAINTENANCE">Maintenance</option>
+            </select>
+          </div>
+
+          {/* Compatibility Filter (USER) vs Connector Filter (ADMIN / OPERATOR) */}
+          <div className="stations-filter-field">
+            <label htmlFor="station-compat-select">
+              {isUserRole ? "Compatibility" : "Connector Type"}
+            </label>
+            {isUserRole ? (
+              <select
+                id="station-compat-select"
+                disabled={!data?.vehicles?.length}
+                onChange={(event) => setCompatibilityFilter(event.target.value)}
+                value={compatibilityFilter}
+                aria-label="Filter by vehicle compatibility"
+              >
+                <option value="ALL">All Compatibility</option>
+                <option value="COMPATIBLE">Compatible Now</option>
+                <option value="PARTIALLY_COMPATIBLE">Matching Connector, Occupied</option>
+                <option value="NOT_COMPATIBLE">Not Compatible</option>
+                <option value="UNKNOWN">Unknown</option>
+              </select>
+            ) : (
+              <select
+                id="station-compat-select"
+                onChange={(event) => setConnectorTypeFilter(event.target.value)}
+                value={connectorTypeFilter}
+                aria-label="Filter by connector type"
+              >
+                <option value="ALL">All Connectors</option>
+                <option value="Type2">Type 2</option>
+                <option value="CCS2">CCS2</option>
+                <option value="CHAdeMO">CHAdeMO</option>
+                <option value="GB/T">GB/T</option>
+              </select>
+            )}
+          </div>
+
+          {/* Sort By Filter */}
+          <div className="stations-filter-field">
+            <label htmlFor="station-sort-select">Sort By</label>
+            <select
+              id="station-sort-select"
+              className="sort-select"
+              onChange={(event) => setSortBy(event.target.value)}
+              value={sortBy}
+              aria-label="Sort charging stations"
+            >
+              <option value="RECOMMENDED">Recommended</option>
+              <option value="NEAREST" disabled={!userLocation}>
+                Nearest First {!userLocation ? "(Location required)" : ""}
+              </option>
+              <option value="RATING">Highest Rated</option>
+              <option value="AVAILABILITY">Most Chargers Available</option>
+              <option value="NAME">Name (A–Z)</option>
+            </select>
+          </div>
+
+          {/* Distance Radius Filter */}
+          <div className="stations-filter-field">
+            <label htmlFor="station-distance-select">Distance</label>
+            <select
+              id="station-distance-select"
+              disabled={!userLocation}
+              onChange={(event) => setRadiusFilter(event.target.value)}
+              value={radiusFilter}
+              aria-label="Filter by distance radius"
+            >
+              <option value="ALL">All Distances</option>
+              <option value="5">Within 5 km</option>
+              <option value="10">Within 10 km</option>
+              <option value="25">Within 25 km</option>
+              <option value="50">Within 50 km</option>
+            </select>
+          </div>
+        </div>
+
       </div>
 
       {/* Location Status Message Banner */}
@@ -923,6 +954,11 @@ function StationsPage() {
                         {isRouted && (
                           <span className="station-routed-badge">
                             <FaDirections /> Route active
+                          </span>
+                        )}
+                        {station.predicted_wait_time > 0 && (
+                          <span className="station-routed-badge" style={{ background: "rgba(239, 68, 68, 0.15)", color: "#ef4444", border: "1px solid rgba(239, 68, 68, 0.3)" }}>
+                            <FaClock /> Queue Wait: {station.predicted_wait_time} mins
                           </span>
                         )}
                       </div>

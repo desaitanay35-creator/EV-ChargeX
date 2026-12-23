@@ -12,14 +12,14 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 
 from pathlib import Path
 from datetime import timedelta
-
 from dotenv import load_dotenv
 import os
 
-load_dotenv()
-
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+load_dotenv(BASE_DIR / ".env")
+
 
 
 # Quick-start development settings - unsuitable for production
@@ -31,13 +31,7 @@ SECRET_KEY = 'django-insecure-llyc#%=8)e4zmpy0$u*!%uir=x8$^els%4*1mgeohnzaj1d$%2
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = ['*']
-
-AUTHENTICATION_BACKENDS = [
-    'users.backends.EmailOrUsernameBackend',
-    'django.contrib.auth.backends.ModelBackend',
-]
-
+ALLOWED_HOSTS = ["127.0.0.1", "localhost"]
 
 
 # Application definition
@@ -64,12 +58,15 @@ INSTALLED_APPS = [
     'reports',
     'vehicles',
     'stations',
+    'dashboard',
     'trips',
     'users',
     'reviews',
     'favorites',
+    'ml_engine',
     'django_filters',
 ]
+
 
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware',
@@ -116,15 +113,12 @@ WSGI_APPLICATION = 'evchargex.wsgi.application'
 
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.mysql",
-        "NAME": "ev_chargex_db",
-        "USER": "root",
-        "PASSWORD": "Tanay@12345",
-        "HOST": "127.0.0.1",
-        "PORT": "3307",
-        "OPTIONS": {
-            "charset": "utf8mb4",
-        },
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.getenv("DB_NAME", "ev_chargex_db"),
+        "USER": os.getenv("DB_USER", "postgres"),
+        "PASSWORD": os.getenv("DB_PASSWORD", ""),
+        "HOST": os.getenv("DB_HOST", "127.0.0.1"),
+        "PORT": os.getenv("DB_PORT", "5433"),
     }
 }
 
@@ -196,11 +190,11 @@ SIMPLE_JWT = {
     
 }
 
-OPEN_CHARGE_MAP_API_KEY = os.getenv("OPEN_CHARGE_MAP_API_KEY") or os.getenv("OPENCHARGEMAP_API_KEY", "")
-OPEN_CHARGE_MAP_BASE_URL = os.getenv("OPEN_CHARGE_MAP_BASE_URL", "https://api.openchargemap.io/v3")
-OPEN_CHARGE_MAP_USER_AGENT = os.getenv("OPEN_CHARGE_MAP_USER_AGENT", "EV-ChargeX/1.0")
-OPEN_CHARGE_MAP_COUNTRY_CODE = os.getenv("OPEN_CHARGE_MAP_COUNTRY_CODE", "IN")
-OPEN_CHARGE_MAP_MAX_RESULTS = int(os.getenv("OPEN_CHARGE_MAP_MAX_RESULTS", "5000"))
-OPEN_CHARGE_MAP_SYNC_ENABLED = os.getenv("OPEN_CHARGE_MAP_SYNC_ENABLED", "true").lower() == "true"
-OPENCHARGEMAP_API_KEY = OPEN_CHARGE_MAP_API_KEY
+OPENCHARGEMAP_API_KEY = os.getenv("OPENCHARGEMAP_API_KEY")
+OPEN_CHARGE_MAP_API_KEY = os.getenv("OPEN_CHARGE_MAP_API_KEY") or OPENCHARGEMAP_API_KEY
+
+AUTHENTICATION_BACKENDS = [
+    'users.backends.EmailOrUsernameModelBackend',
+    'django.contrib.auth.backends.ModelBackend',
+]
 

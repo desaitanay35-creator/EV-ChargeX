@@ -236,3 +236,37 @@ class AdminDashboardTests(TestCase):
         self.assertEqual(Booking.objects.count(), bookings_count_before)
         self.assertEqual(ChargingSession.objects.count(), sessions_count_before)
         self.assertEqual(Payment.objects.count(), payments_count_before)
+
+    def test_revenue_trend_returns_consecutive_months_with_zero_filled_gaps(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.get("/api/dashboard/admin/?range=6m")
+        self.assertEqual(res.status_code, 200)
+
+        trend = res.json()["revenue_trend"]
+        self.assertEqual(len(trend), 6)
+        # Ensure chronological order
+        dates = [t["date"] for t in trend]
+        self.assertEqual(dates, sorted(dates))
+
+    def test_breakdowns_return_all_canonical_statuses(self):
+        self.client.force_authenticate(user=self.admin)
+        res = self.client.get("/api/dashboard/admin/")
+        data = res.json()
+
+        station_statuses = [item["status"] for item in data["station_status_breakdown"]]
+        self.assertIn("OPEN", station_statuses)
+        self.assertIn("CLOSED", station_statuses)
+        self.assertIn("MAINTENANCE", station_statuses)
+
+        charger_statuses = [item["status"] for item in data["charger_status_breakdown"]]
+        self.assertIn("AVAILABLE", charger_statuses)
+        self.assertIn("OCCUPIED", charger_statuses)
+        self.assertIn("RESERVED", charger_statuses)
+        self.assertIn("MAINTENANCE", charger_statuses)
+        self.assertIn("OUT_OF_SERVICE", charger_statuses)
+
+        payment_statuses = [item["status"] for item in data["payment_status_breakdown"]]
+        self.assertIn("PENDING", payment_statuses)
+        self.assertIn("SUCCESS", payment_statuses)
+        self.assertIn("FAILED", payment_statuses)
+        self.assertIn("REFUNDED", payment_statuses)

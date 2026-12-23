@@ -32,13 +32,20 @@ class BookingListCreateView(generics.ListCreateAPIView):
             "user",
             "vehicle",
             "trip"
-        ).prefetch_related("chargingsession_set")
+        ).prefetch_related("chargingsession_set").order_by("-created_at")
 
         if user.role == "ADMIN":
-            return qs.all()
+            filtered_qs = qs.all()
         elif user.role == "OPERATOR":
-            return qs.filter(station__operator=user)
-        return qs.filter(user=user)
+            filtered_qs = qs.filter(station__operator=user)
+        else:
+            filtered_qs = qs.filter(user=user)
+
+        # Performance optimization: Include all active/pending/confirmed bookings + recent 200 completed bookings
+        active_ids = list(filtered_qs.filter(booking_status__in=["PENDING", "CONFIRMED"]).values_list("id", flat=True))
+        recent_ids = list(filtered_qs.exclude(booking_status__in=["PENDING", "CONFIRMED"]).values_list("id", flat=True)[:200])
+        combined_ids = set(active_ids + recent_ids)
+        return filtered_qs.filter(id__in=combined_ids)
 
     def perform_create(self, serializer):
         station = serializer.validated_data["station"]

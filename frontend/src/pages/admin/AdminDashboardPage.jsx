@@ -111,6 +111,28 @@ function AdminDashboardPage() {
   const recentBookings = data?.recent_bookings || [];
   const activeSessions = data?.active_sessions || [];
 
+  // Status metadata maps for robust color & label binding
+  const STATION_META = {
+    OPEN: { label: "Open", color: "#10b981" },
+    CLOSED: { label: "Closed", color: "#ef4444" },
+    MAINTENANCE: { label: "Maintenance", color: "#f59e0b" },
+  };
+
+  const CHARGER_META = {
+    AVAILABLE: { label: "Available", color: "#10b981" },
+    OCCUPIED: { label: "Occupied", color: "#3b82f6" },
+    RESERVED: { label: "Reserved", color: "#8b5cf6" },
+    MAINTENANCE: { label: "Maintenance", color: "#f59e0b" },
+    OUT_OF_SERVICE: { label: "Out of Service", color: "#ef4444" },
+  };
+
+  const PAYMENT_META = {
+    PENDING: { label: "Pending", color: "#f59e0b" },
+    SUCCESS: { label: "Success", color: "#10b981" },
+    FAILED: { label: "Failed", color: "#ef4444" },
+    REFUNDED: { label: "Refunded", color: "#6b7280" },
+  };
+
   // Chart 1: Revenue Trend Line Chart
   const trendLabels = (data?.revenue_trend || []).map((t) => t.date || "—");
   const trendValues = (data?.revenue_trend || []).map((t) => Number(t.revenue || 0));
@@ -133,15 +155,16 @@ function AdminDashboardPage() {
 
   // Chart 2: Station Status Doughnut
   const stationBreakdown = data?.station_status_breakdown || [];
-  const stationLabels = stationBreakdown.map((s) => titleCase(s.status));
+  const stationLabels = stationBreakdown.map((s) => STATION_META[s.status]?.label || titleCase(s.status));
   const stationValues = stationBreakdown.map((s) => s.count);
+  const stationColors = stationBreakdown.map((s) => STATION_META[s.status]?.color || "#94a3b8");
 
   const stationChartData = {
     labels: stationLabels,
     datasets: [
       {
         data: stationValues,
-        backgroundColor: ["#10b981", "#ef4444", "#f59e0b"],
+        backgroundColor: stationColors,
         borderWidth: 1,
       },
     ],
@@ -149,8 +172,9 @@ function AdminDashboardPage() {
 
   // Chart 3: Charger Status Bar
   const chargerBreakdown = data?.charger_status_breakdown || [];
-  const chargerLabels = chargerBreakdown.map((c) => titleCase(c.status));
+  const chargerLabels = chargerBreakdown.map((c) => CHARGER_META[c.status]?.label || titleCase(c.status));
   const chargerValues = chargerBreakdown.map((c) => c.count);
+  const chargerColors = chargerBreakdown.map((c) => CHARGER_META[c.status]?.color || "#94a3b8");
 
   const chargerChartData = {
     labels: chargerLabels,
@@ -158,7 +182,7 @@ function AdminDashboardPage() {
       {
         label: "Chargers",
         data: chargerValues,
-        backgroundColor: ["#10b981", "#3b82f6", "#8b5cf6", "#f59e0b", "#ef4444"],
+        backgroundColor: chargerColors,
         borderRadius: 6,
       },
     ],
@@ -166,15 +190,16 @@ function AdminDashboardPage() {
 
   // Chart 4: Payment Status Doughnut
   const paymentBreakdown = data?.payment_status_breakdown || [];
-  const paymentLabels = paymentBreakdown.map((p) => titleCase(p.status));
+  const paymentLabels = paymentBreakdown.map((p) => PAYMENT_META[p.status]?.label || titleCase(p.status));
   const paymentValues = paymentBreakdown.map((p) => p.count);
+  const paymentColors = paymentBreakdown.map((p) => PAYMENT_META[p.status]?.color || "#94a3b8");
 
   const paymentChartData = {
     labels: paymentLabels,
     datasets: [
       {
         data: paymentValues,
-        backgroundColor: ["#f59e0b", "#10b981", "#ef4444", "#6b7280"],
+        backgroundColor: paymentColors,
         borderWidth: 1,
       },
     ],

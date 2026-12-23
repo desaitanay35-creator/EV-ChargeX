@@ -9,6 +9,8 @@ from rest_framework.decorators import api_view
 from .open_charge_map import fetch_stations
 import math
 from .services import estimate_charging_time
+from .demand_forecast import predict_station_demand
+
 
 class BatteryPredictionView(APIView):
     permission_classes = [IsAuthenticated]
@@ -132,16 +134,17 @@ class WaitTimePredictionView(APIView):
                 "message": "station_id is required."
             }, status=400)
 
-        occupied_chargers = Charger.objects.filter(
-            station_id=station_id,
-            status='OCCUPIED'
-        ).count()
-        
-        predicted_wait_time = occupied_chargers * 15
+        try:
+            station = Station.objects.get(id=station_id)
+        except Station.DoesNotExist:
+            return Response({"error": "Station not found"}, status=404)
+            
+        from .wait_time import predict_wait_time
+        predicted_wait_time = predict_wait_time(station)
 
         return Response({
             "predicted_wait_time": predicted_wait_time,
-            "message": "Predicted waiting time computed from active charger occupancy."
+            "message": "Predicted waiting time computed using ML queue simulation."
         })
 
 
@@ -179,6 +182,56 @@ class ChargingTimePredictionView(APIView):
             "status": "Success"
         })
     
+
+class StationDemandForecastView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        station_id = request.query_params.get("station_id")
+        timeframe = request.query_params.get("timeframe", "day")
+
+        if not station_id:
+            user = request.user
+            if user.role == "OPERATOR":
+                first_station = Station.objects.filter(operator=user).first()
+                if first_station:
+                    station_id = first_station.id
+            if not station_id:
+                first_station = Station.objects.first()
+                if first_station:
+                    station_id = first_station.id
+
+        if not station_id:
+            return Response({"error": "No station_id provided and no station found."}, status=400)
+
+        result = predict_station_demand(station_id, timeframe)
+        if "error" in result:
+            return Response(result, status=404)
+
+        return Response(result)
+
+
+class RetrainMLModelsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from .train_demand_forecast import train_demand_forecast_model
+        from .train_wait_time import train_model as train_wait_time_model
+        from charging.models import ChargingSession
+
+        try:
+            train_demand_forecast_model()
+            train_wait_time_model()
+            session_count = ChargingSession.objects.filter(session_status="COMPLETED").count()
+            return Response({
+                "message": f"Successfully re-trained all ML models on {session_count} completed session records.",
+                "total_trained_sessions": session_count,
+                "status": "Success"
+            })
+        except Exception as e:
+            return Response({"error": str(e)}, status=500)
+
+
 @api_view(["GET"])
 def nearby_stations(request):
 
@@ -191,3 +244,4 @@ def nearby_stations(request):
     )
 
     return Response(data)
+

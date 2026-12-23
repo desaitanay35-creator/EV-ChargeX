@@ -1,6 +1,6 @@
 /**
  * Location Service for EV-ChargeX
- * Provides geolocation & Nominatim geocoding utilities.
+ * Provides geolocation & Nominatim geocoding utilities restricted to Gujarat, India.
  */
 
 export const NOMINATIM_BASE_URL =
@@ -72,27 +72,69 @@ export const getCurrentLocation = () => {
 };
 
 /**
- * Searches locations using Nominatim Geocoding API.
+ * Searches locations using Nominatim Geocoding API restricted to Gujarat, India.
  * @param {string} query
  * @param {AbortSignal} [signal]
  * @returns {Promise<Array<{display_name: string, short_name: string, latitude: number, longitude: number}>>}
  */
 export const geocodeAddress = async (query, signal) => {
   if (!query || query.trim().length < 3) return [];
-  const url = `${NOMINATIM_BASE_URL}/search?format=json&q=${encodeURIComponent(query.trim())}&limit=5`;
+
+  const rawQuery = query.trim();
+  const searchQuery = rawQuery.toLowerCase().includes("gujarat")
+    ? rawQuery
+    : `${rawQuery}, Gujarat, India`;
+
+  const url = `${NOMINATIM_BASE_URL}/search?format=json&q=${encodeURIComponent(searchQuery)}&countrycodes=in&limit=10`;
+
   try {
     const res = await fetch(url, {
       signal,
       headers: { "Accept-Language": "en" },
     });
+
     if (!res.ok) return [];
+
     const data = await res.json();
-    return data.map((item) => ({
-      display_name: item.display_name,
-      short_name: item.display_name.split(",")[0],
-      latitude: parseFloat(item.lat),
-      longitude: parseFloat(item.lon),
-    }));
+
+    // Filter results strictly within Gujarat, India boundaries or text
+    const gujaratLocations = data
+      .filter((item) => {
+        const displayName = (item.display_name || "").toLowerCase();
+        const lat = parseFloat(item.lat);
+        const lon = parseFloat(item.lon);
+
+        const isGujaratText = displayName.includes("gujarat");
+        const isGujaratGeo = lat >= 20.0 && lat <= 24.8 && lon >= 68.0 && lon <= 74.8;
+
+        return isGujaratText || isGujaratGeo;
+      })
+      .map((item) => ({
+        display_name: item.display_name,
+        short_name: item.display_name.split(",")[0],
+        latitude: parseFloat(item.lat),
+        longitude: parseFloat(item.lon),
+      }));
+
+    if (gujaratLocations.length === 0) {
+      // Fallback: search raw query with countrycodes=in and filter
+      const fallbackUrl = `${NOMINATIM_BASE_URL}/search?format=json&q=${encodeURIComponent(rawQuery)}&countrycodes=in&limit=10`;
+      const fRes = await fetch(fallbackUrl, { signal, headers: { "Accept-Language": "en" } });
+      if (fRes.ok) {
+        const fData = await fRes.json();
+        return fData
+          .filter((item) => (item.display_name || "").toLowerCase().includes("gujarat"))
+          .slice(0, 5)
+          .map((item) => ({
+            display_name: item.display_name,
+            short_name: item.display_name.split(",")[0],
+            latitude: parseFloat(item.lat),
+            longitude: parseFloat(item.lon),
+          }));
+      }
+    }
+
+    return gujaratLocations.slice(0, 5);
   } catch (err) {
     if (err.name === "AbortError") throw err;
     console.warn("Geocoding failed:", err);

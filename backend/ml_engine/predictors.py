@@ -1,20 +1,33 @@
-
-def predict_battery_usage(distance, efficiency):
+def predict_battery_usage(distance, efficiency, capacity=None):
     """
     Predict battery consumption percentage.
 
-    Formula:
-        Battery Used (%) = Distance × Efficiency
+    Parameters:
+    - distance: Distance in km
+    - efficiency: Vehicle efficiency in km/kWh
+    - capacity: Battery capacity in kWh (optional)
+
+    Formulas:
+        Energy Used (kWh) = Distance (km) / Efficiency (km/kWh)
+        Battery Used (%) = (Energy Used (kWh) / Capacity (kWh)) * 100
     """
+    if not efficiency or float(efficiency) <= 0:
+        return 0.0
 
-    battery_used = distance * efficiency
+    dist = float(distance)
+    eff = float(efficiency)
+    energy_used_kwh = dist / eff
 
-    return round(battery_used, 2)
+    if capacity and float(capacity) > 0:
+        cap = float(capacity)
+        battery_used_pct = (energy_used_kwh / cap) * 100.0
+        return round(battery_used_pct, 2)
+
+    return round(energy_used_kwh, 2)
 
 
 def charging_required(current_battery, battery_needed):
     """
     Check whether charging is required.
     """
-
     return current_battery < battery_needed

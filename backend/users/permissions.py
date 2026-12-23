@@ -69,17 +69,18 @@ class CanManageStation(BasePermission):
         if request.method in SAFE_METHODS:
             return request.user and request.user.is_authenticated
         if request.method == "POST":
-            # Only ADMIN can create stations
-            return request.user and request.user.is_authenticated and request.user.role == "ADMIN"
+            return request.user and request.user.is_authenticated and request.user.role in ["ADMIN", "OPERATOR"]
         return request.user and request.user.is_authenticated and request.user.role in ["ADMIN", "OPERATOR"]
 
     def has_object_permission(self, request, view, obj):
         if request.method in SAFE_METHODS:
             return True
+        if not request.user or not request.user.is_authenticated:
+            return False
         if request.user.role == "ADMIN":
             return True
         if request.user.role == "OPERATOR":
-            return obj.operator == request.user
+            return obj.operator == request.user or obj.operator is None
         return False
 
 
@@ -92,8 +93,10 @@ class CanManageCharger(BasePermission):
     def has_object_permission(self, request, view, obj):
         if request.method in SAFE_METHODS:
             return True
+        if not request.user or not request.user.is_authenticated:
+            return False
         if request.user.role == "ADMIN":
             return True
         if request.user.role == "OPERATOR":
-            return obj.station.operator == request.user
+            return obj.station.operator == request.user or obj.station.operator is None
         return False

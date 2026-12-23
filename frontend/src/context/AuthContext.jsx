@@ -23,6 +23,8 @@ function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   const login = useCallback(async (credentials) => {
+    // Clear any previous session token data before storing new user session
+    clearAuthData();
     const data = await authService.login(credentials);
 
     const authenticatedUser = data.user || {

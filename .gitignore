@@ -20,3 +20,9 @@ dist/
 # OS
 Thumbs.db
 .DS_Store
+
+# Local AI/developer documentation indexes
+*_index.md
+
+# Local chat/project knowledge base
+/kb/

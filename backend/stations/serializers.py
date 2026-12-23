@@ -10,23 +10,26 @@ class StationChargerSummarySerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "connector_type",
-            "raw_connector_type",
             "status",
             "power_output_kw",
             "price_per_kwh",
-            "availability_is_live",
-            "source_quantity",
-            "external_connection_id",
         ]
-
 
 
 class StationSerializer(serializers.ModelSerializer):
     chargers = StationChargerSummarySerializer(many=True, read_only=True)
+    predicted_wait_time = serializers.SerializerMethodField()
 
     class Meta:
         model = Station
         fields = "__all__"
+
+    def get_predicted_wait_time(self, obj):
+        from ml_engine.wait_time import predict_wait_time
+        try:
+            return predict_wait_time(obj)
+        except Exception:
+            return 0
 
     def validate_operator(self, value):
         if value and value.role != "OPERATOR":

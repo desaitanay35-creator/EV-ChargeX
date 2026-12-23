@@ -50,7 +50,7 @@ def create_charging_session_notification(sender, instance, created, **kwargs):
             Notification.objects.create(
                 user=user,
                 title="Charging Session Completed",
-                message=f"Charging session #{instance.id} completed. Battery charged to {instance.battery_after}%. Energy consumed: {instance.energy_consumed_kwh} kWh. Total cost: ₹{instance.charging_cost}.",
+                message=f"Charging session #{instance.id} completed. Battery charged to {instance.battery_after}%. Energy consumed: {instance.energy_consumed_kwh} kWh. Total cost: Rs. {instance.charging_cost}.",
                 notification_type="CHARGING"
             )
 
@@ -72,6 +72,6 @@ def create_payment_notification(sender, instance, created, **kwargs):
             Notification.objects.create(
                 user=instance.user,
                 title=title,
-                message=f"Payment of ₹{instance.amount} {status_text} (Transaction: {instance.transaction_id}).",
+                message=f"Payment of Rs. {instance.amount} {status_text} (Transaction: {instance.transaction_id}).",
                 notification_type="PAYMENT"
             )

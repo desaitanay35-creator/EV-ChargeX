@@ -335,9 +335,11 @@ function OperatorChargersPage() {
 
             <Field label="Operational status">
               <select name="status" onChange={change} value={form.status}>
-                <option value="AVAILABLE">AVAILABLE</option>
-                <option value="MAINTENANCE">MAINTENANCE</option>
-                <option value="OUT_OF_SERVICE">OUT_OF_SERVICE</option>
+                <option value="AVAILABLE">AVAILABLE (Operational)</option>
+                {form.status === "OCCUPIED" && <option value="OCCUPIED">OCCUPIED (Active Session in Progress)</option>}
+                {form.status === "RESERVED" && <option value="RESERVED">RESERVED (Active Booking)</option>}
+                <option value="MAINTENANCE">MAINTENANCE (Under Repair)</option>
+                <option value="OUT_OF_SERVICE">OUT_OF_SERVICE (Disabled)</option>
               </select>
             </Field>
 

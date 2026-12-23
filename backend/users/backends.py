@@ -1,32 +1,26 @@
 from django.contrib.auth.backends import ModelBackend
 from django.contrib.auth import get_user_model
-from django.db.models import Q
 
-User = get_user_model()
-
-
-class EmailOrUsernameBackend(ModelBackend):
-    """
-    Custom authentication backend that permits authentication using
-    EITHER username OR email address.
-    """
-
+class EmailOrUsernameModelBackend(ModelBackend):
     def authenticate(self, request, username=None, password=None, **kwargs):
-        if username is None or password is None:
-            return None
-
-        # Check if username or email matches (case-insensitive)
+        UserModel = get_user_model()
+        if username is None:
+            username = kwargs.get(UserModel.USERNAME_FIELD)
+        
         try:
-            user = User.objects.get(
-                Q(username__iexact=username) | Q(email__iexact=username)
-            )
-        except User.MultipleObjectsReturned:
-            user = User.objects.filter(
-                Q(username__iexact=username) | Q(email__iexact=username)
-            ).order_by("id").first()
-        except User.DoesNotExist:
+            # Try to authenticate using email first
+            if '@' in username:
+                user = UserModel.objects.filter(email__iexact=username).first()
+            else:
+                user = None
+                
+            if not user:
+                user = UserModel.objects.get(username__iexact=username)
+        except UserModel.DoesNotExist:
+            # Run the default password hasher once to mitigate timing attacks
+            UserModel().set_password(password)
             return None
-
-        if user and user.check_password(password) and self.user_can_authenticate(user):
+        
+        if user.check_password(password) and self.user_can_authenticate(user):
             return user
         return None

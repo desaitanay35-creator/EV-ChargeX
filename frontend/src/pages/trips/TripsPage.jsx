@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   FaBatteryHalf,
   FaCar,
   FaCheckCircle,
-  FaCompass,
   FaExclamationTriangle,
-  FaEye,
   FaInfoCircle,
   FaLocationArrow,
   FaMapMarkerAlt,
@@ -14,9 +12,9 @@ import {
   FaRoad,
   FaRoute,
   FaSpinner,
-  FaStopCircle,
   FaTrash,
 } from "react-icons/fa";
+
 import { toast } from "react-toastify";
 
 import LocationDropdown from "../../components/ui/LocationDropdown";
@@ -28,22 +26,13 @@ import evService, { toList } from "../../services/evService";
 import locationService, { GEOLOCATION_ERRORS } from "../../services/locationService";
 import routeService from "../../services/routeService";
 import { formatDate } from "../../utils/format";
-import { calculateDistanceKm, isValidCoordinate } from "../../utils/geo";
 import {
   calculateEvRangeMetrics,
-  calculateStationRouteProximity,
   computeCumulativeRouteDistances,
-  CRITICAL_BATTERY_MINIMUM,
-  filterAndRankStationsAlongRoute,
   findPointAlongRouteAtDistance,
-  MAX_STOPS_LIMIT,
-  PREFERRED_CORRIDOR_KM,
-  RESERVE_BATTERY_DEFAULT,
 } from "../../utils/routePlanner";
 
 function TripsPage() {
-  const navigate = useNavigate();
-
   const loader = useCallback(async () => {
     const [trips, vehicles, stations] = await Promise.all([
       evService.trips.list(),
@@ -58,28 +47,21 @@ function TripsPage() {
   }, []);
 
   const { data, setData, loading, error, refresh } = useResource(loader);
+  const navigate = useNavigate();
 
-  // Newest Trips First Sorting
-  const sortedTrips = useMemo(() => {
-    if (!data?.trips) return [];
-    return [...data.trips].sort(
-      (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0)
-    );
-  }, [data?.trips]);
+  // Authoritative Backend Plan State
+  const [backendPlan, setBackendPlan] = useState(null);
+  const [calculatingRoute, setCalculatingRoute] = useState(false);
+  const [routeError, setRouteError] = useState(null);
 
-  // Modal & Form States
+  // Selected Saved Trip Details Modal
+  const [selectedTripDetails, setSelectedTripDetails] = useState(null);
+
+  // Modal & Saving States
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [startingTripId, setStartingTripId] = useState(null);
 
-  // View Summary Modal State
-  const [viewTripModal, setViewTripModal] = useState(null);
-
-  // End Trip Confirmation Modal State
-  const [endTripConfirmModal, setEndTripConfirmModal] = useState(null);
-  const [endingTrip, setEndingTrip] = useState(false);
-
-  // Vehicle Selection (Explicit Synchronization)
+  // Vehicle Selection State
   const [selectedVehicleId, setSelectedVehicleId] = useState("");
   const selectedVehicle = useMemo(() => {
     if (!data?.vehicles || !data.vehicles.length) return null;
@@ -88,41 +70,24 @@ function TripsPage() {
   }, [data, selectedVehicleId]);
 
   useEffect(() => {
-    if (data?.vehicles?.length && (!selectedVehicleId || !data.vehicles.some(v => Number(v.id) === Number(selectedVehicleId)))) {
+    if (data?.vehicles?.length && (!selectedVehicleId || !data.vehicles.some((v) => Number(v.id) === Number(selectedVehicleId)))) {
       setSelectedVehicleId(String(data.vehicles[0].id));
     }
   }, [data?.vehicles, selectedVehicleId]);
 
   const handleVehicleChange = (newId) => {
     setSelectedVehicleId(newId);
-    setRouteData(null);
-    setCandidateStations([]);
-    setSelectedStation(null);
-    setAdditionalStops([]);
-    setDetourGeometry(null);
+    setBackendPlan(null);
     setRouteError(null);
   };
 
-  // Source & Destination Location States
+  // Location States
   const [sourceQuery, setSourceQuery] = useState("");
-  const [selectedSource, setSelectedSource] = useState(null);
+  const [selectedSource, setSelectedSource] = useState(null); // { name, lat, lng }
   const [locationStatus, setLocationStatus] = useState("IDLE");
 
   const [destQuery, setDestQuery] = useState("");
-  const [selectedDest, setSelectedDest] = useState(null);
-
-  // Calculated OSRM Route State
-  const [routeData, setRouteData] = useState(null);
-  const [calculatingRoute, setCalculatingRoute] = useState(false);
-  const [routeError, setRouteError] = useState(null);
-
-  // Advanced Route & Station Planning States
-  const [candidateStations, setCandidateStations] = useState([]);
-  const [selectedStation, setSelectedStation] = useState(null);
-  const [additionalStops, setAdditionalStops] = useState([]);
-  const [detourGeometry, setDetourGeometry] = useState(null);
-  const [filterDiagnostics, setFilterDiagnostics] = useState(null);
-  const [emptyStateReason, setEmptyStateReason] = useState(null);
+  const [selectedDest, setSelectedDest] = useState(null); // { name, lat, lng }
 
   const openForm = () => {
     const firstVeh = data?.vehicles[0]?.id ? String(data.vehicles[0].id) : "";
@@ -132,18 +97,12 @@ function TripsPage() {
     setLocationStatus("IDLE");
     setDestQuery("");
     setSelectedDest(null);
-    setRouteData(null);
+    setBackendPlan(null);
     setRouteError(null);
-    setCandidateStations([]);
-    setSelectedStation(null);
-    setAdditionalStops([]);
-    setDetourGeometry(null);
-    setFilterDiagnostics(null);
-    setEmptyStateReason(null);
     setModalOpen(true);
   };
 
-  // Current Location GPS Handler
+  // GPS Location Handler
   const handleUseCurrentLocation = async () => {
     setLocationStatus("DETECTING");
     try {
@@ -169,176 +128,98 @@ function TripsPage() {
     }
   };
 
-  // EV Range & Battery Metrics Formula Execution
+  // EV Range Metrics for UI display
   const evMetrics = useMemo(() => {
-    if (!selectedVehicle || !routeData) return null;
+    if (!selectedVehicle || !backendPlan) return null;
+    return calculateEvRangeMetrics(
+      selectedVehicle.battery_capacity,
+      selectedVehicle.current_battery_percentage,
+      selectedVehicle.efficiency
+    );
+  }, [selectedVehicle, backendPlan]);
 
-    const capacityKwh = Number(selectedVehicle.battery_capacity) || 0;
-    const currentBattery = Number(selectedVehicle.current_battery_percentage) || 0;
-    const efficiency = Number(selectedVehicle.efficiency) || 0;
-    const distanceKm = routeData.distance_km;
-
-    if (capacityKwh <= 0 || efficiency <= 0) {
-      return { invalid: true };
-    }
-
-    const isUnrealisticEfficiency = efficiency < 1.0 || efficiency > 12.0;
-    const directEnergyRequiredKwh = distanceKm / efficiency;
-    const directBatteryNeededPercent = (directEnergyRequiredKwh / capacityKwh) * 100;
-    const estimatedDestinationBattery = currentBattery - directBatteryNeededPercent;
-    const isChargingRequired = estimatedDestinationBattery < RESERVE_BATTERY_DEFAULT;
-
-    const range = calculateEvRangeMetrics(capacityKwh, currentBattery, efficiency, RESERVE_BATTERY_DEFAULT);
-
-    return {
-      invalid: false,
-      capacityKwh,
-      currentBattery,
-      efficiency,
-      isUnrealisticEfficiency,
-      usableEnergyKwh: range.usableEnergyKwh,
-      estimatedTotalRangeKm: range.estimatedTotalRangeKm,
-      safeRangeKm: range.safeRangeKm,
-      directEnergyRequiredKwh: Number(directEnergyRequiredKwh.toFixed(2)),
-      directBatteryNeededPercent: Number(directBatteryNeededPercent.toFixed(1)),
-      estimatedDestinationBattery: Number(estimatedDestinationBattery.toFixed(1)),
-      isChargingRequired,
-    };
-  }, [selectedVehicle, routeData]);
-
-  // OSRM Road Route Calculation & Station Candidate Shortlisting
+  // Calculate Route via Backend Endpoint (POST /api/trips/plan/)
   const handleCalculateRoute = async () => {
-    if (!selectedSource || !selectedDest) {
-      toast.warn("Please select valid source and destination locations from the suggestions list.");
-      return;
-    }
-
     if (!selectedVehicle) {
-      toast.error("Please select a valid vehicle.");
+      toast.error("Please select a vehicle.");
       return;
     }
 
     setCalculatingRoute(true);
     setRouteError(null);
-    setCandidateStations([]);
-    setSelectedStation(null);
-    setDetourGeometry(null);
+    setBackendPlan(null);
 
     try {
-      const routeRes = await routeService.getDrivingRoute({
-        originLatitude: selectedSource.lat,
-        originLongitude: selectedSource.lng,
-        destinationLatitude: selectedDest.lat,
-        destinationLongitude: selectedDest.lng,
-      });
+      let srcLoc = selectedSource;
+      let dstLoc = selectedDest;
 
-      setRouteData(routeRes);
-
-      const capacityKwh = Number(selectedVehicle.battery_capacity) || 0;
-      const currentBattery = Number(selectedVehicle.current_battery_percentage) || 0;
-      const efficiency = Number(selectedVehicle.efficiency) || 0;
-      const totalRouteDistance = routeRes.distance_km;
-
-      const directEnergyRequiredKwh = totalRouteDistance / efficiency;
-      const directBatteryNeededPercent = (directEnergyRequiredKwh / capacityKwh) * 100;
-      const estimatedDestinationBattery = currentBattery - directBatteryNeededPercent;
-      const isChargingRequired = estimatedDestinationBattery < RESERVE_BATTERY_DEFAULT;
-
-      const candidateFilterResult = filterAndRankStationsAlongRoute({
-        stationsList: data.stations || [],
-        vehicleConnectorType: selectedVehicle.connector_type,
-        routeGeometry: routeRes.geometry,
-        totalRouteDistanceKm: totalRouteDistance,
-        batteryCapacityKwh: capacityKwh,
-        currentBatteryPercent: currentBattery,
-        vehicleEfficiencyKmPerKwh: efficiency,
-        reserveThresholdPercent: RESERVE_BATTERY_DEFAULT,
-        criticalMinimumPercent: CRITICAL_BATTERY_MINIMUM,
-      });
-
-      setFilterDiagnostics(candidateFilterResult.diagnostics);
-      setEmptyStateReason(candidateFilterResult.emptyReason);
-
-      const shortlisted = candidateFilterResult.candidates.slice(0, MAX_STOPS_LIMIT);
-
-      if (shortlisted.length > 0) {
-        const refinedCandidates = await Promise.all(
-          shortlisted.map(async (st) => {
-            try {
-              const stationRoute = await routeService.getDrivingRoute({
-                originLatitude: selectedSource.lat,
-                originLongitude: selectedSource.lng,
-                destinationLatitude: Number(st.latitude),
-                destinationLongitude: Number(st.longitude),
-              });
-              const roadDist = stationRoute.distance_km;
-              const energyUsed = roadDist / Number(selectedVehicle.efficiency);
-              const batUsed = (energyUsed / Number(selectedVehicle.battery_capacity)) * 100;
-              const arrBat = Math.max(0, Number(selectedVehicle.current_battery_percentage) - batUsed);
-              return {
-                ...st,
-                roadDistanceToStationKm: Number(roadDist.toFixed(1)),
-                estimatedArrivalBattery: Number(arrBat.toFixed(1)),
-              };
-            } catch (err) {
-              return st;
-            }
-          })
-        );
-
-        setCandidateStations(refinedCandidates);
-        const bestStop = refinedCandidates[0];
-        setSelectedStation(bestStop);
-        fetchDetourForStation(bestStop, selectedSource, selectedDest, totalRouteDistance);
+      // Fallback auto-geocoding if location typed directly without picking from dropdown
+      if (!srcLoc && sourceQuery.trim().length >= 3) {
+        const srcRes = await locationService.geocodeAddress(sourceQuery);
+        if (srcRes && srcRes.length > 0) {
+          srcLoc = { name: srcRes[0].display_name, lat: srcRes[0].latitude, lng: srcRes[0].longitude };
+          setSelectedSource(srcLoc);
+        }
       }
 
-      toast.success(`Road route calculated: ${routeRes.distance_km} km`);
+      if (!dstLoc && destQuery.trim().length >= 3) {
+        const dstRes = await locationService.geocodeAddress(destQuery);
+        if (dstRes && dstRes.length > 0) {
+          dstLoc = { name: dstRes[0].display_name, lat: dstRes[0].latitude, lng: dstRes[0].longitude };
+          setSelectedDest(dstLoc);
+        }
+      }
+
+      if (!srcLoc || !dstLoc) {
+        toast.warn("Please enter or select valid source and destination locations.");
+        setCalculatingRoute(false);
+        return;
+      }
+
+      const payload = {
+        vehicle: selectedVehicle.id,
+        source: typeof srcLoc.name === "string" ? srcLoc.name.slice(0, 200) : "Source",
+        destination: typeof dstLoc.name === "string" ? dstLoc.name.slice(0, 200) : "Destination",
+        source_latitude: Number(srcLoc.lat),
+        source_longitude: Number(srcLoc.lng),
+        destination_latitude: Number(dstLoc.lat),
+        destination_longitude: Number(dstLoc.lng),
+        current_battery_percentage: Number(selectedVehicle.current_battery_percentage),
+      };
+
+      const planResult = await evService.trips.plan(payload);
+      setBackendPlan(planResult);
+      toast.success(`Authoritative road route calculated: ${planResult.total_distance_km} km`);
     } catch (err) {
-      setRouteData(null);
-      setRouteError(err.message || "Failed to calculate road route.");
-      toast.error(err.message || "Route calculation failed.");
+      setBackendPlan(null);
+      const responseData = err?.response?.data || {};
+      const status = err?.response?.status;
+
+      if (status === 422 && responseData.error_code) {
+        setRouteError({
+          error_code: responseData.error_code,
+          message: responseData.message || "No feasible route could be calculated under vehicle constraints.",
+          diagnostics: responseData.diagnostics || {},
+        });
+      } else {
+        const errorMsg = getApiError(err, "Failed to calculate trip plan from backend.");
+        setRouteError({
+          error_code: "PLANNING_FAILED",
+          message: errorMsg,
+          diagnostics: {},
+        });
+      }
     } finally {
       setCalculatingRoute(false);
     }
   };
 
-  const fetchDetourForStation = async (station, origin, destination, directDistance) => {
-    if (!station || !origin || !destination) return;
-
-    try {
-      const waypoints = [
-        { lat: origin.lat, lng: origin.lng },
-        { lat: Number(station.latitude), lng: Number(station.longitude) },
-        { lat: destination.lat, lng: destination.lng },
-      ];
-
-      const detourRes = await routeService.getMultiStopDrivingRoute(waypoints);
-      if (detourRes) {
-        const detourKm = Math.max(0, Number((detourRes.distance_km - directDistance).toFixed(1)));
-        setDetourGeometry(detourRes.geometry);
-
-        setCandidateStations((prev) =>
-          prev.map((s) => (s.id === station.id ? { ...s, detourKm } : s))
-        );
-        setSelectedStation((prev) => (prev && prev.id === station.id ? { ...prev, detourKm } : prev));
-      }
-    } catch (err) {
-      console.warn("Detour calculation failed for station:", station.id, err);
-    }
-  };
-
-  const handleSelectStationStop = (station) => {
-    setSelectedStation(station);
-    if (routeData && selectedSource && selectedDest) {
-      fetchDetourForStation(station, selectedSource, selectedDest, routeData.distance_km);
-    }
-  };
-
+  // Reserve Point Marker for Map Visualizer
   const reservePointInfo = useMemo(() => {
-    if (!routeData || !evMetrics) return null;
-    const coords = routeData.geometry.coordinates;
+    if (!backendPlan || !evMetrics || evMetrics.invalid) return null;
+    const coords = backendPlan.route_geometry?.coordinates || [];
     const cumulativeDistances = computeCumulativeRouteDistances(coords);
-    const targetDist = Math.min(routeData.distance_km, evMetrics.safeRangeKm);
+    const targetDist = Math.min(backendPlan.total_distance_km, evMetrics.safeRangeKm);
     const pt = findPointAlongRouteAtDistance(coords, cumulativeDistances, targetDist);
     if (!pt) return null;
     return {
@@ -346,56 +227,35 @@ function TripsPage() {
       lng: pt.lng,
       distanceKm: Number(targetDist.toFixed(1)),
     };
-  }, [routeData, evMetrics]);
+  }, [backendPlan, evMetrics]);
 
-  const getEmptyStateDescription = (reason) => {
-    switch (reason) {
-      case "NO_STATIONS_LOADED":
-        return "Station data could not be loaded.";
-      case "NO_COMPATIBLE_CHARGERS":
-        return `No stations with a compatible connector (${selectedVehicle?.connector_type}) were found.`;
-      case "NO_AVAILABLE_CHARGERS":
-        return `Compatible (${selectedVehicle?.connector_type}) stations exist, but no chargers are currently available.`;
-      case "NO_CORRIDOR_MATCHES":
-        return "No compatible available stations were found within 10 km of this route.";
-      case "NO_REACHABLE_STATIONS":
-        return "No compatible station can be reached before the critical battery threshold (10%).";
-      default:
-        return "No reachable compatible charging stations were found along this route corridor.";
-    }
-  };
-
-  // 1. Save Trip Request (Creates status PLANNED)
+  // Save Backend Plan Snapshot (POST /api/trips/)
   const handleSaveTrip = async (event) => {
     event.preventDefault();
-    if (saving || !routeData || !selectedSource || !selectedDest || !selectedVehicle) return;
+    if (saving || !backendPlan || !backendPlan.plan_id) return;
 
     setSaving(true);
     try {
-      const payload = {
-        vehicle: selectedVehicle.id,
-        source: typeof selectedSource.name === "string" ? selectedSource.name.slice(0, 200) : "Source",
-        destination: typeof selectedDest.name === "string" ? selectedDest.name.slice(0, 200) : "Destination",
-        source_latitude: Number(selectedSource.lat.toFixed(7)),
-        source_longitude: Number(selectedSource.lng.toFixed(7)),
-        destination_latitude: Number(selectedDest.lat.toFixed(7)),
-        destination_longitude: Number(selectedDest.lng.toFixed(7)),
-        distance_km: Number(routeData.distance_km.toFixed(2)),
-        estimated_time: routeData.duration_minutes,
-        estimated_battery_needed: Number(evMetrics.directBatteryNeededPercent.toFixed(2)),
-        current_battery_percentage: evMetrics.currentBattery,
-        estimated_destination_battery: evMetrics.estimatedDestinationBattery,
-        estimated_arrival_battery_at_station: selectedStation ? selectedStation.estimatedArrivalBattery : null,
-        charging_required: evMetrics.isChargingRequired,
-        estimated_detour_km: selectedStation?.detourKm ? Number(selectedStation.detourKm) : null,
-        suggested_station: selectedStation ? selectedStation.id : null,
-        trip_status: "PLANNED",
-      };
+      const result = await evService.trips.create({
+        plan_id: backendPlan.plan_id,
+      });
 
-      const result = await evService.trips.create(payload);
       const createdTrip = result.trip || result;
+      if (createdTrip && createdTrip.id) {
+        setData((prev) => {
+          if (!prev) return prev;
+          const existing = prev.trips || [];
+          if (existing.some((t) => Number(t.id) === Number(createdTrip.id))) {
+            return prev;
+          }
+          return {
+            ...prev,
+            trips: [createdTrip, ...existing],
+          };
+        });
+      }
 
-      toast.success("Trip plan saved successfully!");
+      toast.success(result.message || "Trip plan saved successfully.");
       setModalOpen(false);
       await refresh();
     } catch (requestError) {
@@ -405,86 +265,11 @@ function TripsPage() {
     }
   };
 
-  // 2. Start Trip Handler
-  const handleStartTrip = async (trip) => {
-    // Prevent multiple ONGOING trips simultaneously
-    const hasActiveTrip = data?.trips?.some(
-      (t) => t.trip_status === "ONGOING" && Number(t.id) !== Number(trip.id)
-    );
-    if (hasActiveTrip) {
-      toast.error("You already have an active trip. Please end the current trip before starting another one.");
-      return;
-    }
-
-    setStartingTripId(trip.id);
-    try {
-      let startLat = Number(trip.source_latitude);
-      let startLng = Number(trip.source_longitude);
-
-      try {
-        const gps = await locationService.getCurrentLocation();
-        startLat = gps.latitude;
-        startLng = gps.longitude;
-      } catch (geoErr) {
-        console.warn("GPS lookup on start trip fallback to planned source:", geoErr);
-      }
-
-      await evService.trips.start(trip.id, {
-        actual_start_latitude: startLat,
-        actual_start_longitude: startLng,
-      });
-
-      toast.success("Trip started! Navigating now...");
-      navigate(`/trips/${trip.id}/navigate`);
-    } catch (err) {
-      toast.error(getApiError(err, "Failed to start trip."));
-    } finally {
-      setStartingTripId(null);
-    }
-  };
-
-  // 3. End Trip Handler (Confirmation Modal + API Action)
-  const handleConfirmEndTrip = async () => {
-    if (!endTripConfirmModal) return;
-    setEndingTrip(true);
-    try {
-      let endLat = Number(endTripConfirmModal.destination_latitude);
-      let endLng = Number(endTripConfirmModal.destination_longitude);
-
-      try {
-        const gps = await locationService.getCurrentLocation();
-        endLat = gps.latitude;
-        endLng = gps.longitude;
-      } catch (err) {
-        console.warn("GPS lookup on end trip fallback:", err);
-      }
-
-      await evService.trips.end(endTripConfirmModal.id, {
-        actual_end_latitude: endLat,
-        actual_end_longitude: endLng,
-        actual_distance_km: endTripConfirmModal.distance_km,
-      });
-
-      toast.success("Trip completed successfully!");
-      setEndTripConfirmModal(null);
-      await refresh();
-    } catch (err) {
-      toast.error(getApiError(err, "Failed to end trip."));
-    } finally {
-      setEndingTrip(false);
-    }
-  };
-
-  // Delete Trip Handler
   const removeTrip = async (trip) => {
-    if (trip.trip_status === "ONGOING") {
-      toast.error("Cannot delete an ongoing trip. End or cancel it first.");
-      return;
-    }
-    if (!window.confirm(`Are you sure you want to delete the trip plan from ${trip.source} to ${trip.destination}?`)) return;
+    if (!window.confirm(`Delete the trip from ${trip.source} to ${trip.destination}?`)) return;
     try {
       await evService.trips.remove(trip.id);
-      toast.success("Trip plan removed.");
+      toast.success("Trip removed.");
       refresh();
     } catch (requestError) {
       toast.error(getApiError(requestError, "Could not delete trip."));
@@ -498,8 +283,8 @@ function TripsPage() {
     <section className="trips-page-container">
       <PageHeader
         eyebrow="Route & Range Analytics"
-        title="EV Trip Planner & Live Navigation"
-        description="Plan real road driving routes, calculate exact battery consumption, discover charging stops, and navigate live."
+        title="EV Trip Planner"
+        description="Calculate real OSRM road routes, exact battery consumption, and connector-compatible available charging stops."
         action={
           <button className="primary-button" disabled={!data.vehicles.length} onClick={openForm} type="button">
             <FaPlus /> Plan New Trip
@@ -509,113 +294,54 @@ function TripsPage() {
 
       {!data.vehicles.length && <div className="inline-alert">Add a vehicle in your profile before planning a trip.</div>}
 
-      {/* List of Saved Trips (Newest First) */}
-      {sortedTrips.length ? (
+      {/* List of Saved Trips */}
+      {data.trips.length ? (
         <div className="timeline-list">
-          {sortedTrips.map((trip) => {
+          {data.trips.map((trip) => {
             const vehicleId = typeof trip.vehicle === "object" ? trip.vehicle?.id : trip.vehicle;
             const vehicle = data.vehicles.find((v) => Number(v.id) === Number(vehicleId));
-
             const stationId = typeof trip.suggested_station === "object" ? trip.suggested_station?.id : trip.suggested_station;
-            const station = trip.suggested_station_detail || data.stations.find((s) => Number(s.id) === Number(stationId));
-
-            const isPlanned = trip.trip_status === "PLANNED";
-            const isOngoing = trip.trip_status === "ONGOING";
-            const isCompleted = trip.trip_status === "COMPLETED";
+            const station = data.stations.find((s) => Number(s.id) === Number(stationId));
 
             return (
-              <article className={`timeline-card ${isOngoing ? "border-amber-500/50 bg-amber-500/5" : ""}`} key={trip.id}>
+              <article
+                className="timeline-card"
+                key={trip.id}
+                onClick={() => setSelectedTripDetails(trip)}
+                style={{ cursor: "pointer", transition: "transform 0.15s ease, box-shadow 0.15s ease" }}
+              >
                 <div className="trip-route-visual">
                   <span><FaMapMarkerAlt /></span>
                   <i />
                   <span><FaMapMarkerAlt /></span>
                 </div>
-
                 <div className="timeline-content">
-                  <div className="timeline-heading flex items-center justify-between gap-4">
+                  <div className="timeline-heading">
                     <div>
-                      <p className="text-xs text-slate-400">
-                        {isCompleted && trip.end_time
-                          ? `Completed on ${formatDate(trip.end_time)}`
-                          : isOngoing && trip.start_time
-                          ? `Started at ${new Date(trip.start_time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
-                          : formatDate(trip.created_at)}
-                      </p>
-                      <h2 className="text-xl font-bold text-slate-100 flex items-center gap-2">
-                        {trip.source} <span className="text-amber-400">→</span> {trip.destination}
-                      </h2>
+                      <p>{formatDate(trip.created_at)}</p>
+                      <h2>{trip.source} <span>→</span> {trip.destination}</h2>
                     </div>
-
-                    <div className="flex items-center gap-2">
-                      {isOngoing && (
-                        <span className="badge inline-flex items-center gap-1.5 bg-amber-500/20 text-amber-400 border border-amber-500/40 text-xs px-3 py-1 rounded-full font-semibold animate-pulse">
-                          <FaCompass className="text-xs" /> Trip in Progress
-                        </span>
-                      )}
-                      <StatusBadge value={trip.trip_status} />
-                    </div>
+                    <StatusBadge value={trip.trip_status} />
                   </div>
-
-                  <div className="trip-metrics my-3 grid grid-cols-2 md:grid-cols-5 gap-3">
+                  <div className="trip-metrics">
                     <span><FaRoad /><strong>{trip.distance_km} km</strong><small>Distance</small></span>
-                    <span><FaRoute /><strong>{routeService.formatDuration(trip.estimated_time)}</strong><small>Est. Drive Time</small></span>
+                    <span><FaRoute /><strong>{routeService.formatDuration(trip.estimated_time)}</strong><small>Drive Time</small></span>
                     <span><FaBatteryHalf /><strong>{trip.estimated_battery_needed}%</strong><small>Battery Needed</small></span>
                     <span><FaCar /><strong>{vehicle ? `${vehicle.brand} ${vehicle.model}` : (vehicleId ? `Vehicle #${vehicleId}` : "Vehicle")}</strong><small>Vehicle</small></span>
-                    <span><FaMapMarkerAlt /><strong>{station?.station_name || (stationId ? `Station #${stationId}` : "No stop required")}</strong><small>Charging Stop</small></span>
-                  </div>
-
-                  {/* Trip Card Action Buttons */}
-                  <div className="trip-actions flex flex-wrap gap-2 mt-4 pt-3 border-t border-slate-800">
-                    {isPlanned && (
-                      <>
-                        <button
-                          className="primary-button bg-amber-500 hover:bg-amber-600 text-slate-900 font-bold inline-flex items-center gap-2 px-4 py-2 text-sm"
-                          onClick={() => handleStartTrip(trip)}
-                          disabled={startingTripId === trip.id}
-                          type="button"
-                        >
-                          {startingTripId === trip.id ? <FaSpinner className="animate-spin" /> : <FaCompass />} Start Trip
-                        </button>
-                        <button
-                          className="danger-button inline-flex items-center gap-2 text-sm"
-                          onClick={() => removeTrip(trip)}
-                          type="button"
-                        >
-                          <FaTrash /> Delete
-                        </button>
-                      </>
-                    )}
-
-                    {isOngoing && (
-                      <>
-                        <button
-                          className="primary-button bg-sky-500 hover:bg-sky-600 text-white font-bold inline-flex items-center gap-2 px-4 py-2 text-sm"
-                          onClick={() => navigate(`/trips/${trip.id}/navigate`)}
-                          type="button"
-                        >
-                          <FaCompass /> Navigate
-                        </button>
-                        <button
-                          className="danger-button bg-red-600 hover:bg-red-700 text-white font-bold inline-flex items-center gap-2 px-4 py-2 text-sm"
-                          onClick={() => setEndTripConfirmModal(trip)}
-                          type="button"
-                        >
-                          <FaStopCircle /> End Trip
-                        </button>
-                      </>
-                    )}
-
-                    {isCompleted && (
-                      <button
-                        className="secondary-button inline-flex items-center gap-2 text-sm"
-                        onClick={() => setViewTripModal(trip)}
-                        type="button"
-                      >
-                        <FaEye /> View Trip Summary
-                      </button>
-                    )}
+                    <span><FaMapMarkerAlt /><strong>{trip.suggested_stations_json?.length ? `${trip.suggested_stations_json.length} Stops` : (station?.station_name || "Direct Route")}</strong><small>Stops</small></span>
                   </div>
                 </div>
+                <button
+                  className="danger-button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    removeTrip(trip);
+                  }}
+                  type="button"
+                  aria-label="Delete trip"
+                >
+                  <FaTrash />
+                </button>
               </article>
             );
           })}
@@ -628,59 +354,6 @@ function TripsPage() {
         />
       )}
 
-      {/* View Trip Summary Modal */}
-      {viewTripModal && (
-        <Modal
-          title={`Completed Trip: ${viewTripModal.source} ➜ ${viewTripModal.destination}`}
-          onClose={() => setViewTripModal(null)}
-        >
-          <div className="p-4 text-slate-200">
-            <div className="grid grid-cols-2 gap-4 text-sm mb-4">
-              <div><span className="text-slate-400 block text-xs">Started At:</span><strong>{viewTripModal.start_time ? formatDate(viewTripModal.start_time) : "N/A"}</strong></div>
-              <div><span className="text-slate-400 block text-xs">Completed At:</span><strong>{viewTripModal.end_time ? formatDate(viewTripModal.end_time) : "N/A"}</strong></div>
-              <div><span className="text-slate-400 block text-xs">Actual Duration:</span><strong>{viewTripModal.actual_duration_minutes ? `${viewTripModal.actual_duration_minutes} mins` : `${viewTripModal.estimated_time} mins`}</strong></div>
-              <div><span className="text-slate-400 block text-xs">Total Distance:</span><strong>{viewTripModal.actual_distance_km || viewTripModal.distance_km} km</strong></div>
-            </div>
-            <div className="flex justify-end mt-6">
-              <button className="primary-button" onClick={() => setViewTripModal(null)}>Close Summary</button>
-            </div>
-          </div>
-        </Modal>
-      )}
-
-      {/* End Trip Confirmation Modal */}
-      {Boolean(endTripConfirmModal) && (
-        <Modal
-          isOpen={Boolean(endTripConfirmModal)}
-          onClose={() => setEndTripConfirmModal(null)}
-          title="End Trip Confirmation"
-        >
-          <div className="p-4 text-slate-200">
-            <p className="mb-4 text-sm">
-              Are you sure you want to end the trip from <strong>{endTripConfirmModal.source}</strong> to <strong>{endTripConfirmModal.destination}</strong>?
-            </p>
-            <div className="flex justify-end gap-3 mt-6">
-              <button
-                className="secondary-button"
-                onClick={() => setEndTripConfirmModal(null)}
-                disabled={endingTrip}
-                type="button"
-              >
-                Continue Trip
-              </button>
-              <button
-                className="danger-button font-bold px-5"
-                onClick={handleConfirmEndTrip}
-                disabled={endingTrip}
-                type="button"
-              >
-                {endingTrip ? <FaSpinner className="animate-spin" /> : "Confirm End Trip"}
-              </button>
-            </div>
-          </div>
-        </Modal>
-      )}
-
       {/* Interactive Trip Planner Modal */}
       {modalOpen && (
         <Modal
@@ -690,7 +363,7 @@ function TripsPage() {
           wide={true}
         >
           <div className="trip-planner-wizard">
-            {/* Step 1: Vehicle & Locations Form */}
+            {/* Form inputs */}
             <div className="form-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(320px, 1fr))", gap: "16px" }}>
               <Field label="Select Vehicle" full>
                 <select
@@ -700,22 +373,28 @@ function TripsPage() {
                 >
                   {data.vehicles.map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.brand} {v.model} · Battery: {v.current_battery_percentage}% ({v.battery_capacity} kWh, {v.efficiency} km/kWh)
+                      {v.brand} {v.model} ({v.connector_type}) · Battery: {v.current_battery_percentage}% ({v.battery_capacity} kWh, {v.efficiency} km/kWh)
                     </option>
                   ))}
                 </select>
               </Field>
 
-              {/* Source Dropdown Input */}
+              {/* Source Location */}
               <div className="source-location-wrapper">
                 <LocationDropdown
                   label="Starting Point (Source)"
                   placeholder="Search starting city or place..."
                   value={sourceQuery}
-                  onChange={setSourceQuery}
+                  onChange={(val) => {
+                    setSourceQuery(val);
+                    setSelectedSource(null);
+                    setBackendPlan(null);
+                    setRouteError(null);
+                  }}
                   onSelectLocation={(loc) => {
                     setSelectedSource(loc);
-                    setRouteData(null);
+                    setBackendPlan(null);
+                    setRouteError(null);
                   }}
                   selectedLocation={selectedSource}
                   hint="Type at least 3 characters to view location suggestions."
@@ -734,16 +413,22 @@ function TripsPage() {
                 />
               </div>
 
-              {/* Destination Dropdown Input */}
+              {/* Destination Location */}
               <div className="dest-location-wrapper">
                 <LocationDropdown
                   label="Destination"
                   placeholder="Search destination city or place..."
                   value={destQuery}
-                  onChange={setDestQuery}
+                  onChange={(val) => {
+                    setDestQuery(val);
+                    setSelectedDest(null);
+                    setBackendPlan(null);
+                    setRouteError(null);
+                  }}
                   onSelectLocation={(loc) => {
                     setSelectedDest(loc);
-                    setRouteData(null);
+                    setBackendPlan(null);
+                    setRouteError(null);
                   }}
                   selectedLocation={selectedDest}
                   hint="Type at least 3 characters to view location suggestions."
@@ -753,78 +438,92 @@ function TripsPage() {
               <div className="calc-route-action" style={{ gridColumn: "1 / -1", marginTop: "8px" }}>
                 <button
                   className="primary-button full-width"
-                  disabled={!selectedSource || !selectedDest || calculatingRoute}
+                  disabled={!sourceQuery.trim() || !destQuery.trim() || calculatingRoute}
                   onClick={handleCalculateRoute}
                   type="button"
                 >
                   {calculatingRoute ? (
                     <>
-                      <FaSpinner className="spinning" /> Calculating Road Route (OSRM)...
+                      <FaSpinner className="spinning" /> Calculating Road Route (Backend OSRM)...
                     </>
                   ) : (
                     <>
-                      <FaRoute /> Calculate Road Route & Range
+                      <FaRoute /> Calculate Backend Road Route & Plan
                     </>
                   )}
                 </button>
               </div>
             </div>
 
-            {/* Error Message Banner */}
+            {/* HTTP 422 / Structured Error Message Banner */}
             {routeError && (
-              <div className="location-status-banner error" style={{ marginTop: "16px", padding: "12px", borderRadius: "8px", background: "#fef2f2", color: "#991b1b", border: "1px solid #fecaca" }}>
-                <p>{routeError}</p>
+              <div
+                className="location-status-banner error"
+                style={{
+                  marginTop: "20px",
+                  padding: "16px",
+                  borderRadius: "10px",
+                  background: "#fef2f2",
+                  color: "#991b1b",
+                  border: "1.5px solid #fecaca",
+                }}
+              >
+                <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "6px" }}>
+                  <FaExclamationTriangle style={{ fontSize: "1.2rem", color: "#dc2626" }} />
+                  <strong style={{ fontSize: "1rem" }}>{routeError.error_code}</strong>
+                </div>
+                <p style={{ margin: "0 0 8px", fontSize: "0.9rem", color: "#7f1d1d" }}>{routeError.message}</p>
+                {routeError.diagnostics && Object.keys(routeError.diagnostics).length > 0 && (
+                  <div style={{ background: "#ffffff", padding: "8px 12px", borderRadius: "6px", fontSize: "0.8rem", color: "#475569", border: "1px solid #fca5a5" }}>
+                    <strong>Diagnostics:</strong>
+                    <ul style={{ margin: "4px 0 0", paddingLeft: "18px" }}>
+                      {Object.entries(routeError.diagnostics).map(([k, v]) => (
+                        <li key={k}>
+                          <code>{k}</code>: {String(v)}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Step 2: Route Results, Range Analytics & Charging Recommendations */}
-            {routeData && evMetrics && !evMetrics.invalid && (
+            {/* Successful Authoritative Plan Output */}
+            {backendPlan && (
               <div className="route-results-container" style={{ marginTop: "24px" }}>
-                {evMetrics.isUnrealisticEfficiency && (
-                  <div
-                    className="location-status-banner warning"
-                    style={{ marginBottom: "16px", padding: "12px 16px", borderRadius: "8px", background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e", display: "flex", gap: "10px", alignItems: "center" }}
-                  >
-                    <FaExclamationTriangle style={{ fontSize: "1.2rem", flexShrink: 0 }} />
-                    <span style={{ fontSize: "0.85rem" }}>
-                      The vehicle efficiency value ({evMetrics.efficiency} km/kWh) appears unusually high. Trip battery estimates may be inaccurate. Recommended realistic efficiency range is 1.0 to 12.0 km/kWh.
-                    </span>
-                  </div>
-                )}
-
+                {/* Metrics Summary Grid */}
                 <div className="route-metrics-summary" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "12px" }}>
                   <div className="r-metric" style={{ background: "var(--surface-light, #f8fafc)", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color, #e2e8f0)" }}>
                     <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Road Distance</span>
-                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>{routeData.distance_km} km</strong>
+                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>{backendPlan.total_distance_km} km</strong>
                   </div>
                   <div className="r-metric" style={{ background: "var(--surface-light, #f8fafc)", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color, #e2e8f0)" }}>
-                    <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Driving Time</span>
-                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>{routeService.formatDuration(routeData.duration_minutes)}</strong>
+                    <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Driving Duration</span>
+                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>{routeService.formatDuration(backendPlan.total_driving_minutes)}</strong>
                   </div>
                   <div className="r-metric" style={{ background: "var(--surface-light, #f8fafc)", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color, #e2e8f0)" }}>
-                    <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Current Battery</span>
-                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>{evMetrics.currentBattery}%</strong>
-                  </div>
-                  <div className="r-metric" style={{ background: "var(--surface-light, #f8fafc)", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color, #e2e8f0)" }}>
-                    <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Est. Battery Used</span>
-                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>{evMetrics.directBatteryNeededPercent}%</strong>
+                    <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Total Journey Duration</span>
+                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>{routeService.formatDuration(backendPlan.total_duration_minutes)}</strong>
                   </div>
                   <div className="r-metric" style={{ background: "var(--surface-light, #f8fafc)", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color, #e2e8f0)" }}>
                     <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Est. Destination Battery</span>
-                    <strong style={{ fontSize: "1.1rem", color: evMetrics.estimatedDestinationBattery < 20 ? "#dc2626" : "#16a34a" }}>
-                      {evMetrics.estimatedDestinationBattery}%
+                    <strong style={{ fontSize: "1.1rem", color: backendPlan.estimated_destination_battery_percentage < 20 ? "#dc2626" : "#16a34a" }}>
+                      {backendPlan.estimated_destination_battery_percentage}%
                     </strong>
                   </div>
                   <div className="r-metric" style={{ background: "var(--surface-light, #f8fafc)", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color, #e2e8f0)" }}>
-                    <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Energy Consumed</span>
-                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>{evMetrics.directEnergyRequiredKwh} kWh</strong>
+                    <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Charging Duration</span>
+                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>{backendPlan.total_charging_minutes} mins</strong>
+                  </div>
+                  <div className="r-metric" style={{ background: "var(--surface-light, #f8fafc)", padding: "12px", borderRadius: "8px", border: "1px solid var(--border-color, #e2e8f0)" }}>
+                    <span style={{ fontSize: "0.75rem", color: "#64748b", display: "block" }}>Total Estimated Cost</span>
+                    <strong style={{ fontSize: "1.1rem", color: "#0f172a" }}>₹{backendPlan.total_estimated_cost}</strong>
                   </div>
                 </div>
 
+                {/* Recommendation Banner */}
                 <div
-                  className={`charging-recommendation-banner ${
-                    evMetrics.isChargingRequired ? "warning" : "success"
-                  }`}
+                  className={`charging-recommendation-banner ${backendPlan.charging_required ? "warning" : "success"}`}
                   style={{
                     marginTop: "16px",
                     padding: "14px 16px",
@@ -832,17 +531,19 @@ function TripsPage() {
                     display: "flex",
                     gap: "12px",
                     alignItems: "center",
-                    background: evMetrics.isChargingRequired ? "#fff7ed" : "#f0fdf4",
-                    border: `1px solid ${evMetrics.isChargingRequired ? "#ffedd5" : "#bbf7d0"}`,
+                    background: backendPlan.charging_required ? "#fff7ed" : "#f0fdf4",
+                    border: `1px solid ${backendPlan.charging_required ? "#ffedd5" : "#bbf7d0"}`,
                   }}
                 >
-                  {evMetrics.isChargingRequired ? (
+                  {backendPlan.charging_required ? (
                     <>
                       <FaExclamationTriangle style={{ fontSize: "1.4rem", color: "#d97706", flexShrink: 0 }} />
                       <div>
-                        <strong style={{ display: "block", color: "#92400e" }}>Recommended Charging Stop:</strong>
+                        <strong style={{ display: "block", color: "#92400e" }}>
+                          {backendPlan.stops.length} Charging Stop(s) Planned:
+                        </strong>
                         <span style={{ fontSize: "0.85rem", color: "#78350f" }}>
-                          Estimated destination battery ({evMetrics.estimatedDestinationBattery}%) falls below the 20% reserve threshold. A charging stop is recommended along your route.
+                          To keep battery above reserve, the backend algorithm selected {backendPlan.stops.length} compatible and available charging stop(s).
                         </span>
                       </div>
                     </>
@@ -850,161 +551,185 @@ function TripsPage() {
                     <>
                       <FaCheckCircle style={{ fontSize: "1.4rem", color: "#16a34a", flexShrink: 0 }} />
                       <div>
-                        <strong style={{ display: "block", color: "#166534" }}>Trip Feasible Without Mid-Route Charging:</strong>
+                        <strong style={{ display: "block", color: "#166534" }}>Direct Trip Feasible:</strong>
                         <span style={{ fontSize: "0.85rem", color: "#14532d" }}>
-                          Charging is not required for this trip, but these compatible stations are available along your route for backup or emergency charging.
+                          No charging stops required; your battery will arrive at {backendPlan.estimated_destination_battery_percentage}% ($\ge 20\%$).
                         </span>
                       </div>
                     </>
                   )}
                 </div>
 
+                {/* Itinerary Timeline */}
                 <div className="suggested-stations-wrapper" style={{ marginTop: "24px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                    <h4>
-                      {evMetrics.isChargingRequired
-                        ? "Recommended Charging Stops"
-                        : "Optional Stations Along Route (Backup / Emergency)"}
-                    </h4>
-                    <span className="badge badge-info" style={{ fontSize: "0.75rem", padding: "4px 8px", background: "#e0f2fe", color: "#0369a1", borderRadius: "4px" }}>
-                      Corridor: 5–10 km
-                    </span>
+                  <h4 style={{ color: "var(--text-primary)" }}>Backend Authoritative Itinerary</h4>
+                  <div className="itinerary-timeline" style={{ position: "relative", paddingLeft: "24px", marginTop: "16px", borderLeft: "2px dashed var(--border-color, #475569)" }}>
+                    {/* Departure */}
+                    <div style={{ marginBottom: "24px", position: "relative" }}>
+                      <span style={{ position: "absolute", left: "-30px", top: "4px", background: "#22c55e", width: "12px", height: "12px", borderRadius: "50%" }} />
+                      <strong style={{ color: "var(--text-primary)" }}>Departure: {backendPlan.origin.name}</strong>
+                      <p style={{ margin: "2px 0 0", fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                        Starting Battery: {backendPlan.vehicle.current_battery_percentage}% ({backendPlan.vehicle.brand} {backendPlan.vehicle.model}, {backendPlan.vehicle.connector_type})
+                      </p>
+                    </div>
+
+                    {/* Intermediate Stops */}
+                    {backendPlan.stops.map((stop) => (
+                      <div key={stop.stop_number} style={{ marginBottom: "24px", position: "relative" }}>
+                        <span style={{ position: "absolute", left: "-31px", top: "4px", background: "#f59e0b", width: "14px", height: "14px", borderRadius: "50%" }} />
+                        <strong style={{ color: "#d97706" }}>Stop #{stop.stop_number}: {stop.station.station_name}</strong>
+                        <div style={{ fontSize: "0.85rem", color: "var(--text-primary)", margin: "4px 0", background: "rgba(255, 255, 255, 0.02)", padding: "10px", borderRadius: "8px", border: "1px solid var(--border-color)" }}>
+                          📍 {stop.station.address}, {stop.station.city}<br />
+                          🔌 Charger: <strong>{stop.charger.charger_name}</strong> ({stop.charger.connector_type}, {stop.charger.power_output_kw} kW)<br />
+                          🛣️ Leg Distance: <strong>{stop.leg_distance_km} km</strong> ({stop.leg_driving_minutes} mins driving)<br />
+                          🔋 Arrival Battery: <strong>{stop.arrival_battery_percentage}%</strong><br />
+                          ⚡ Charge Action: <strong>{stop.arrival_battery_percentage}% ➜ {stop.target_battery_percentage}%</strong> (+{stop.energy_added_kwh} kWh)<br />
+                          ⏱️ Charging Time: <strong>{stop.charging_minutes} mins</strong>
+                          {stop.wait_minutes > 0 && <span style={{ color: "#ef4444" }}> (Queue Wait: {stop.wait_minutes} mins)</span>}<br />
+                          💰 Est. Cost: <strong>₹{stop.estimated_cost}</strong>
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Destination */}
+                    <div style={{ position: "relative" }}>
+                      <span style={{ position: "absolute", left: "-30px", top: "4px", background: "#2563eb", width: "12px", height: "12px", borderRadius: "50%" }} />
+                      <strong style={{ color: "var(--text-primary)" }}>Destination: {backendPlan.destination.name}</strong>
+                      <p style={{ margin: "2px 0 0", fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                        Total Distance: {backendPlan.total_distance_km} km · Arrival Battery: <strong style={{ color: backendPlan.estimated_destination_battery_percentage < 20 ? "#ef4444" : "#22c55e" }}>{backendPlan.estimated_destination_battery_percentage}%</strong>
+                      </p>
+                    </div>
                   </div>
-
-                  {candidateStations.length === 0 ? (
-                    <div className="location-status-banner warning" style={{ marginTop: "8px", padding: "12px", borderRadius: "8px", background: "#fffbeb", border: "1px solid #fde68a", color: "#92400e" }}>
-                      <p>{getEmptyStateDescription(emptyStateReason)}</p>
-                    </div>
-                  ) : (
-                    <div className="suggested-stations-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "14px" }}>
-                      {candidateStations.map((st) => {
-                        const isSelected = selectedStation?.id === st.id;
-                        return (
-                          <div
-                            key={st.id}
-                            className={`station-suggest-card ${isSelected ? "selected" : ""}`}
-                            onClick={() => handleSelectStationStop(st)}
-                            style={{
-                              border: isSelected ? "2px solid #2563eb" : "1px solid #e2e8f0",
-                              borderRadius: "10px",
-                              padding: "14px",
-                              background: isSelected ? "#eff6ff" : "#ffffff",
-                              cursor: "pointer",
-                              transition: "all 0.2s ease",
-                            }}
-                          >
-                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
-                              <div>
-                                <strong style={{ fontSize: "0.95rem", color: "#0f172a", display: "block" }}>
-                                  {st.station_name}
-                                </strong>
-                                <small style={{ color: "#64748b", fontSize: "0.8rem" }}>
-                                  {st.address}, {st.city}
-                                </small>
-                              </div>
-                              <span className="badge badge-success" style={{ fontSize: "0.75rem", background: "#dcfce7", color: "#15803d", padding: "2px 6px", borderRadius: "4px" }}>
-                                {st.rating} ★
-                              </span>
-                            </div>
-
-                            <div className="st-metrics-tags" style={{ marginTop: "10px", display: "flex", flexWrap: "wrap", gap: "6px", fontSize: "0.75rem" }}>
-                              <span style={{ background: "#f1f5f9", padding: "3px 8px", borderRadius: "4px", color: "#334155" }}>
-                                🔋 Est. Arrival Battery: <strong>{st.estimatedArrivalBattery}%</strong>
-                              </span>
-                              <span style={{ background: "#f1f5f9", padding: "3px 8px", borderRadius: "4px", color: "#334155" }}>
-                                📍 Route Distance: <strong>{st.roadDistanceToStationKm ?? st.routeProgressKm} km</strong>
-                              </span>
-                              {st.detourKm !== undefined && (
-                                <span style={{ background: "#fef3c7", padding: "3px 8px", borderRadius: "4px", color: "#92400e" }}>
-                                  🔄 Est. Detour: <strong>{st.detourKm} km</strong>
-                                </span>
-                              )}
-                              <span style={{ background: "#e0f2fe", padding: "3px 8px", borderRadius: "4px", color: "#0369a1" }}>
-                                ⚡ {st.availableChargersCount} Available ({st.maxPowerKw} kW)
-                              </span>
-                            </div>
-
-                            <button
-                              className="btn-select-stop"
-                              type="button"
-                              style={{
-                                marginTop: "12px",
-                                width: "100%",
-                                padding: "8px",
-                                borderRadius: "6px",
-                                border: "none",
-                                background: isSelected ? "#2563eb" : "#f1f5f9",
-                                color: isSelected ? "#ffffff" : "#334155",
-                                fontWeight: "600",
-                                cursor: "pointer",
-                              }}
-                            >
-                              {isSelected ? "Charging Stop Selected ✓" : "Select as Charging Stop"}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
                 </div>
 
+                <div style={{ marginTop: "14px", display: "flex", gap: "8px", alignItems: "center", fontSize: "0.78rem", color: "#64748b" }}>
+                  <FaInfoCircle style={{ color: "#3b82f6", flexShrink: 0 }} />
+                  <span>All distances, geometry, times, and battery values are calculated authoritatively by OSRM and backend models.</span>
+                </div>
+
+                {/* Map */}
                 <div className="route-map-section" style={{ marginTop: "24px" }}>
-                  <h4 style={{ margin: "0 0 12px" }}>Route Map & Geometry</h4>
+                  <h4 style={{ margin: "0 0 12px" }}>Authoritative OSRM Route Map</h4>
                   <TripRouteMap
                     origin={selectedSource}
                     destination={selectedDest}
-                    routeGeometry={routeData.geometry}
-                    detourGeometry={detourGeometry}
+                    routeGeometry={backendPlan.route_geometry}
                     reservePoint={reservePointInfo}
-                    candidateStations={candidateStations}
-                    selectedStationId={selectedStation?.id}
-                    onSelectStation={handleSelectStationStop}
+                    stops={backendPlan.stops.map((s) => ({
+                      ...s.station,
+                      station_id: s.station.id,
+                      distance_from_previous_km: s.leg_distance_km,
+                      arrival_battery_percentage: s.arrival_battery_percentage,
+                      estimated_charging_time_minutes: s.charging_minutes,
+                      wait_time_minutes: s.wait_minutes,
+                      estimated_cost: s.estimated_cost,
+                    }))}
                   />
                 </div>
 
-                <div
-                  className="trip-plan-summary-box"
-                  style={{
-                    marginTop: "24px",
-                    background: "var(--surface-light, #1e293b)",
-                    color: "var(--text-primary, #f8fafc)",
-                    padding: "16px",
-                    borderRadius: "10px",
-                    border: "1px solid var(--border-color, #334155)",
-                  }}
-                >
-                  <h4 style={{ margin: "0 0 12px", color: "inherit" }}>Trip Summary</h4>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "10px", fontSize: "0.85rem" }}>
-                    <div><strong>Source:</strong> {typeof selectedSource.name === "string" ? selectedSource.name : "Selected Location"}</div>
-                    <div><strong>Destination:</strong> {typeof selectedDest.name === "string" ? selectedDest.name : "Destination Location"}</div>
-                    <div><strong>Road Distance:</strong> {routeData.distance_km} km</div>
-                    <div><strong>Driving Time:</strong> {routeService.formatDuration(routeData.duration_minutes)}</div>
-                    <div><strong>Vehicle:</strong> {selectedVehicle.brand} {selectedVehicle.model}</div>
-                    <div><strong>Current Battery:</strong> {evMetrics.currentBattery}%</div>
-                    <div><strong>Direct Trip Battery Needed:</strong> {evMetrics.directBatteryNeededPercent}%</div>
-                    <div><strong>Est. Destination Battery:</strong> {evMetrics.estimatedDestinationBattery}%</div>
-                    <div><strong>Reserve Threshold:</strong> 20%</div>
-                    <div><strong>Charging Required:</strong> {evMetrics.isChargingRequired ? "Yes" : "No"}</div>
-                    {selectedStation && (
-                      <>
-                        <div><strong>Selected Stop:</strong> {selectedStation.station_name}</div>
-                        <div><strong>Est. Arrival Battery:</strong> {selectedStation.estimatedArrivalBattery}%</div>
-                        <div><strong>Est. Detour:</strong> {selectedStation.detourKm ?? 0} km</div>
-                      </>
-                    )}
-                  </div>
-                </div>
-
+                {/* Form Actions */}
                 <div style={{ marginTop: "24px" }}>
                   <FormActions
                     loading={saving}
                     onCancel={() => setModalOpen(false)}
-                    submitLabel={saving ? "Saving Trip Plan..." : "Save Trip Plan"}
+                    submitLabel={saving ? "Saving Authoritative Plan..." : "Save Trip Plan"}
                     onSubmit={handleSaveTrip}
                   />
                 </div>
               </div>
             )}
+          </div>
+        </Modal>
+      )}
+
+      {/* Saved Trip Details Modal */}
+      {selectedTripDetails && (
+        <Modal
+          title="Saved Trip Details"
+          description={`${selectedTripDetails.source} ➜ ${selectedTripDetails.destination}`}
+          onClose={() => setSelectedTripDetails(null)}
+          wide={true}
+        >
+          <div className="saved-trip-modal-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: "24px" }}>
+            <div className="trip-itinerary-panel">
+              <h3 style={{ borderBottom: "1px solid var(--border-color, #e2e8f0)", paddingBottom: "8px", color: "var(--text-primary)" }}>Trip Itinerary</h3>
+              <div className="itinerary-timeline" style={{ position: "relative", paddingLeft: "24px", marginTop: "20px", borderLeft: "2px dashed var(--border-color, #475569)" }}>
+                <div style={{ marginBottom: "24px", position: "relative" }}>
+                  <span style={{ position: "absolute", left: "-30px", top: "4px", background: "#22c55e", width: "12px", height: "12px", borderRadius: "50%" }} />
+                  <strong style={{ color: "var(--text-primary)" }}>Departure: {selectedTripDetails.source}</strong>
+                  <p style={{ margin: "2px 0 0", fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                    Starting Battery: {selectedTripDetails.current_battery_percentage}%
+                  </p>
+                </div>
+
+                {(selectedTripDetails.suggested_stations_json || []).map((stop, idx) => (
+                  <div key={idx} style={{ marginBottom: "24px", position: "relative" }}>
+                    <span style={{ position: "absolute", left: "-31px", top: "4px", background: "#f59e0b", width: "14px", height: "14px", borderRadius: "50%" }} />
+                    <strong style={{ color: "#d97706" }}>Stop #{idx + 1}: {stop.station?.station_name || stop.station_name}</strong>
+                    <div style={{ fontSize: "0.85rem", color: "var(--text-primary)", margin: "4px 0", background: "rgba(255, 255, 255, 0.02)", padding: "10px", borderRadius: "8px", border: "1px solid var(--border-color)" }}>
+                      📍 {stop.station?.address || stop.address}, {stop.station?.city || stop.city}<br />
+                      🛣️ Leg Distance: <strong>{stop.leg_distance_km || stop.distance_from_previous_km} km</strong><br />
+                      🔋 Arrival Battery: <strong>{stop.arrival_battery_percentage}%</strong><br />
+                      ⚡ Action: Charge to <strong>{stop.target_battery_percentage || 100}%</strong><br />
+                      ⏱️ Charging Time: <strong>{stop.charging_minutes || stop.estimated_charging_time_minutes} mins</strong>
+                      {(stop.wait_minutes || stop.wait_time_minutes) > 0 && <span> (Wait: {stop.wait_minutes || stop.wait_time_minutes} mins)</span>}<br />
+                      💰 Est. Cost: <strong>₹{stop.estimated_cost}</strong>
+                    </div>
+                    <button
+                      className="primary-button btn-sm"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const stId = stop.station?.id || stop.station_id;
+                        const vehId = selectedTripDetails.vehicle?.id || selectedTripDetails.vehicle;
+                        navigate(`/bookings?station=${stId}&vehicle=${vehId}`);
+                      }}
+                      style={{ marginTop: "4px", padding: "4px 10px", fontSize: "0.75rem" }}
+                      type="button"
+                    >
+                      Book Slot Now
+                    </button>
+                  </div>
+                ))}
+
+                <div style={{ position: "relative" }}>
+                  <span style={{ position: "absolute", left: "-30px", top: "4px", background: "#2563eb", width: "12px", height: "12px", borderRadius: "50%" }} />
+                  <strong style={{ color: "var(--text-primary)" }}>Destination: {selectedTripDetails.destination}</strong>
+                  <p style={{ margin: "2px 0 0", fontSize: "0.85rem", color: "var(--text-muted)" }}>
+                    Total Distance: {selectedTripDetails.distance_km} km · Est. Destination Battery: {selectedTripDetails.estimated_destination_battery || 0}%
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="trip-map-panel">
+              <h3 style={{ borderBottom: "1px solid var(--border-color, #e2e8f0)", paddingBottom: "8px", marginBottom: "16px", color: "var(--text-primary)" }}>Route Map</h3>
+              <TripRouteMap
+                origin={{
+                  lat: Number(selectedTripDetails.source_latitude),
+                  lng: Number(selectedTripDetails.source_longitude),
+                  name: selectedTripDetails.source,
+                }}
+                destination={{
+                  lat: Number(selectedTripDetails.destination_latitude),
+                  lng: Number(selectedTripDetails.destination_longitude),
+                  name: selectedTripDetails.destination,
+                }}
+                routeGeometry={selectedTripDetails.route_geometry}
+                stops={(selectedTripDetails.suggested_stations_json || []).map((s) => ({
+                  ...(s.station || s),
+                  station_id: s.station?.id || s.station_id,
+                  distance_from_previous_km: s.leg_distance_km || s.distance_from_previous_km,
+                  arrival_battery_percentage: s.arrival_battery_percentage,
+                  estimated_charging_time_minutes: s.charging_minutes || s.estimated_charging_time_minutes,
+                  wait_time_minutes: s.wait_minutes || s.wait_time_minutes,
+                  estimated_cost: s.estimated_cost,
+                }))}
+              />
+            </div>
+          </div>
+
+          <div style={{ marginTop: "24px", display: "flex", justifyContent: "flex-end" }}>
+            <button className="secondary-button" onClick={() => setSelectedTripDetails(null)} type="button">Close Details</button>
           </div>
         </Modal>
       )}

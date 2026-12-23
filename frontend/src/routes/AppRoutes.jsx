@@ -17,13 +17,14 @@ import OperatorChargersPage from "../pages/operator/OperatorChargersPage";
 import OperatorChargingPage from "../pages/operator/OperatorChargingPage";
 import OperatorReportsPage from "../pages/operator/OperatorReportsPage";
 import OperatorStationsPage from "../pages/operator/OperatorStationsPage";
+import OperatorDemandForecastPage from "../pages/operator/OperatorDemandForecastPage";
 import QRValidationPage from "../pages/operator/QRValidationPage";
+
 import PaymentsPage from "../pages/payments/PaymentsPage";
 import ProfilePage from "../pages/profile/ProfilePage";
 import ReportsPage from "../pages/reports/ReportsPage";
 import StationsPage from "../pages/stations/StationsPage";
 import TripsPage from "../pages/trips/TripsPage";
-import TripNavigationPage from "../pages/trips/TripNavigationPage";
 import VehiclesPage from "../pages/vehicles/VehiclesPage";
 import ChargeNearbyPage from "../pages/chargers/ChargeNearbyPage";
 import ProtectedRoute from "./ProtectedRoute";
@@ -55,7 +56,6 @@ function AppRoutes() {
             <Route path="/charge-nearby" element={<ChargeNearbyPage />} />
             <Route path="/vehicles" element={<VehiclesPage />} />
             <Route path="/trips" element={<TripsPage />} />
-            <Route path="/trips/:tripId/navigate" element={<TripNavigationPage />} />
             <Route path="/payments" element={<PaymentsPage />} />
           </Route>
 
@@ -67,15 +67,17 @@ function AppRoutes() {
           </Route>
 
 
-          <Route element={<ProtectedRoute allowedRoles={["OPERATOR"]} />}>
+          <Route element={<ProtectedRoute allowedRoles={["OPERATOR", "ADMIN"]} />}>
             <Route path="/operator/dashboard" element={<OperatorDashboardPage />} />
             <Route path="/operator/stations" element={<OperatorStationsPage />} />
             <Route path="/operator/chargers" element={<OperatorChargersPage />} />
             <Route path="/operator/bookings" element={<OperatorBookingsPage />} />
             <Route path="/operator/charging" element={<OperatorChargingPage />} />
+            <Route path="/operator/demand-forecast" element={<OperatorDemandForecastPage />} />
             <Route path="/operator/reports" element={<OperatorReportsPage />} />
             <Route path="/operator/validate-qr" element={<QRValidationPage />} />
           </Route>
+
 
           <Route path="/stations" element={<StationsPage />} />
           <Route path="/chargers" element={<ChargersPage />} />

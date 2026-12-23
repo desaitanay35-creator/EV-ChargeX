@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
-import { FaClock, FaEdit, FaEnvelope, FaMapMarkerAlt, FaPhone, FaPlug, FaStar } from "react-icons/fa";
+import { FaChartLine, FaClock, FaEdit, FaEnvelope, FaMapMarkerAlt, FaPhone, FaPlug, FaStar } from "react-icons/fa";
+
 import { useNavigate } from "react-router-dom";
 import { toast } from "react-toastify";
 
@@ -134,23 +135,31 @@ function OperatorStationsPage() {
                   </div>
                 </div>
 
-                <div className="card-actions">
+                <div className="card-actions" style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
                   <button
                     className="secondary-button"
                     onClick={() => openEdit(station)}
                     type="button"
                   >
-                    <FaEdit /> Edit details
+                    <FaEdit /> Edit
+                  </button>
+                  <button
+                    className="secondary-button"
+                    onClick={() => navigate(`/operator/demand-forecast?station=${station.id}`)}
+                    type="button"
+                  >
+                    <FaChartLine style={{ color: "var(--primary)" }} /> Forecast
                   </button>
                   <button
                     className="primary-button"
                     onClick={() => navigate(`/operator/chargers?station=${station.id}`)}
                     type="button"
                   >
-                    Manage chargers ({stationChargers.length})
+                    Chargers ({stationChargers.length})
                   </button>
                 </div>
               </article>
+
             );
           })}
         </div>

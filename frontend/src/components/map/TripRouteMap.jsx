@@ -42,7 +42,7 @@ const selectedStationIcon = new L.Icon({
   shadowSize: [41, 41],
 });
 
-function MapBoundsController({ origin, destination, polylinePoints, candidateStations = [], reservePoint }) {
+function MapBoundsController({ origin, destination, polylinePoints, candidateStations = [], reservePoint, stops = [] }) {
   const map = useMap();
 
   useEffect(() => {
@@ -64,12 +64,19 @@ function MapBoundsController({ origin, destination, polylinePoints, candidateSta
         points.push([Number(st.latitude), Number(st.longitude)]);
       }
     });
+    stops.forEach((stop) => {
+      const lat = stop.latitude || stop.lat;
+      const lng = stop.longitude || stop.lng;
+      if (isValidCoordinate(lat, lng)) {
+        points.push([Number(lat), Number(lng)]);
+      }
+    });
 
     if (points.length > 0) {
       const bounds = L.latLngBounds(points);
       map.fitBounds(bounds, { padding: [40, 40] });
     }
-  }, [map, origin, destination, polylinePoints, candidateStations, reservePoint]);
+  }, [map, origin, destination, polylinePoints, candidateStations, reservePoint, stops]);
 
   return null;
 }
@@ -81,6 +88,7 @@ function TripRouteMap({
   detourGeometry, // GeoJSON LineString for detour via station
   reservePoint, // { lat, lng, distanceKm }
   candidateStations = [],
+  stops = [],
   selectedStationId,
   onSelectStation,
 }) {
@@ -120,6 +128,7 @@ function TripRouteMap({
           polylinePoints={polylinePoints}
           candidateStations={candidateStations}
           reservePoint={reservePoint}
+          stops={stops}
         />
 
         {/* Origin Marker */}
@@ -162,21 +171,49 @@ function TripRouteMap({
           </>
         )}
 
-        {/* Direct Route Polyline */}
-        {polylinePoints.length > 0 && (
+        {/* Render ONLY ONE Route Polyline: Multi-stop route via charging stations if stops exist, else direct route */}
+        {detourPolylinePoints.length > 0 ? (
+          <Polyline
+            positions={detourPolylinePoints}
+            pathOptions={{ color: "#2563eb", weight: 6, opacity: 0.95, lineCap: "round" }}
+          />
+        ) : polylinePoints.length > 0 ? (
           <Polyline
             positions={polylinePoints}
             pathOptions={{ color: "#2563eb", weight: 5, opacity: 0.8, lineCap: "round" }}
           />
-        )}
+        ) : null}
 
-        {/* Detour Route Polyline */}
-        {detourPolylinePoints.length > 0 && (
-          <Polyline
-            positions={detourPolylinePoints}
-            pathOptions={{ color: "#9333ea", weight: 4, opacity: 0.9, dashArray: "8, 8" }}
-          />
-        )}
+
+        {/* Selected Stops Markers */}
+        {stops.map((stop, idx) => {
+          const lat = stop.latitude || stop.lat;
+          const lng = stop.longitude || stop.lng;
+          if (!isValidCoordinate(lat, lng)) return null;
+          return (
+            <Marker
+              key={`stop-${idx}-${stop.station_id || idx}`}
+              position={[Number(lat), Number(lng)]}
+              icon={selectedStationIcon}
+            >
+              <Popup>
+                <div style={{ minWidth: "200px" }}>
+                  <strong style={{ color: "#b45309", fontSize: "0.9rem" }}>Stop #{idx + 1}: Charging Station</strong>
+                  <h4 style={{ margin: "4px 0", color: "var(--text-primary)" }}>{stop.station_name}</h4>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "2px", fontSize: "0.8rem", marginTop: "6px" }}>
+                    <span>📍 Address: {stop.address}, {stop.city}</span>
+                    <span>🛣️ Leg Distance: <strong>{stop.distance_from_previous_km} km</strong></span>
+                    <span>🔋 Arrival Battery: <strong>{stop.arrival_battery_percentage}%</strong></span>
+                    <span>⚡ Charge: <strong>{stop.arrival_battery_percentage}% ➜ 100%</strong></span>
+                    <span>⏱️ Charging Time: <strong>{stop.estimated_charging_time_minutes} mins</strong></span>
+                    {stop.wait_time_minutes > 0 && <span>⏱️ Wait Time: <strong>{stop.wait_time_minutes} mins</strong></span>}
+                    <span>💰 Est. Cost: <strong>₹{stop.estimated_cost}</strong></span>
+                  </div>
+                </div>
+              </Popup>
+            </Marker>
+          );
+        })}
 
         {/* Candidate Stations Markers */}
         {candidateStations.map((station) => {

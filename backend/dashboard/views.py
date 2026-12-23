@@ -11,7 +11,7 @@ from charging.models import Charger, ChargingSession
 from bookings.models import Booking
 from payments.models import Payment
 from trips.models import Trip
-from users.permissions import IsAdmin, IsOperator
+from users.permissions import IsAdmin, IsOperator, IsOperatorOrAdmin
 
 from .selectors import (
     get_admin_dashboard_summary,
@@ -75,7 +75,7 @@ def user_dashboard(request):
 
 
 @api_view(["GET"])
-@permission_classes([IsAuthenticated, IsOperator])
+@permission_classes([IsAuthenticated, IsOperatorOrAdmin])
 def operator_dashboard(request):
     from django.db.models import Sum, Value
     from django.db.models.functions import Coalesce
@@ -85,7 +85,10 @@ def operator_dashboard(request):
     user = request.user
     today = timezone.localdate()
 
-    assigned_stations = Station.objects.filter(operator=user)
+    if user.role == "ADMIN":
+        assigned_stations = Station.objects.all()
+    else:
+        assigned_stations = Station.objects.filter(operator=user)
 
     if not assigned_stations.exists():
         return Response({

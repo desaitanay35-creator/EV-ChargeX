@@ -14,5 +14,13 @@ class PaymentSerializer(serializers.ModelSerializer):
             "transaction_id",
             "paid_at",
             "payment_status",
+            "invoice_number",
+            "invoice_file",
+            "invoice_generated_at",
+            "invoice_email_status",
+            "invoice_email_sent_at",
+            "invoice_email_attempts",
+            "invoice_email_last_attempt_at",
+            "invoice_email_error_code",
             "created_at",
         ]

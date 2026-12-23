@@ -10,6 +10,7 @@ import { getApiError } from "../../services/api";
 import evService, { toList } from "../../services/evService";
 import { isConnectorCompatible } from "../../utils/connectorCompatibility";
 import { formatDate, formatTime } from "../../utils/format";
+import { getChargerLabel, getStationLabel, getTripLabel, getVehicleLabel } from "../../utils/adminEntityFormatters";
 
 const today = new Date().toISOString().slice(0, 10);
 const emptyBooking = { vehicle: "", trip: "", station: "", charger: "", booking_date: today, booking_start_time: "10:00", booking_end_time: "11:00", estimated_duration: "60" };
@@ -204,15 +205,10 @@ function BookingsPage() {
       {data.bookings.length ? (
         <div className="booking-list">
           {data.bookings.map((booking) => {
-            const station = data.stations.find((item) => Number(item.id) === Number(booking.station));
-            const charger = data.chargers.find((item) => Number(item.id) === Number(booking.charger));
-            
-            const vehicleId = typeof booking.vehicle === "object" ? booking.vehicle?.id : booking.vehicle;
-            const vehicleFromList = data.vehicles.find((item) => Number(item.id) === Number(vehicleId));
-            const vehicle = typeof booking.vehicle === "object" ? booking.vehicle : (vehicleFromList || booking.trip?.vehicle || null);
-
-            const tripId = typeof booking.trip === "object" ? booking.trip?.id : booking.trip;
-            const trip = data.trips.find((item) => Number(item.id) === Number(tripId)) || (typeof booking.trip === "object" ? booking.trip : null);
+            const stationText = getStationLabel(booking, data.stations);
+            const chargerText = getChargerLabel(booking, data.chargers);
+            const vehicleText = getVehicleLabel(booking, data.vehicles);
+            const tripText = getTripLabel(booking, data.trips);
 
             return (
               <article className="booking-card" key={booking.id}>
@@ -225,9 +221,9 @@ function BookingsPage() {
                   <div className="booking-card-heading">
                     <div>
                       <p style={{ margin: 0, fontSize: "0.85rem", color: "var(--text-muted)" }}>
-                        Booking #{booking.id} · {trip ? `Trip: ${trip.source} ➜ ${trip.destination}` : "Charging-only booking"}
+                        Booking #{booking.id} · {tripText}
                       </p>
-                      <h2>{station?.station_name || `Station #${booking.station}`}</h2>
+                      <h2>{stationText}</h2>
                     </div>
                     <StatusBadge value={booking.booking_status} />
                   </div>
@@ -235,8 +231,10 @@ function BookingsPage() {
                     <span>
                       <FaClock /> {formatTime(booking.booking_start_time)} – {formatTime(booking.booking_end_time)}
                     </span>
-                    <span>{charger?.charger_name || `Charger #${booking.charger}`}</span>
-                    {vehicle && <span><FaCar /> {vehicle.brand} {vehicle.model} ({vehicle.registration_number})</span>}
+                    <span>{chargerText}</span>
+                    {vehicleText && vehicleText !== "Vehicle unavailable" && (
+                      <span><FaCar /> {vehicleText}</span>
+                    )}
                     <span>{booking.estimated_duration} minutes</span>
                   </div>
                 </div>

@@ -27,7 +27,20 @@ urlpatterns = [
     ),
 
     path(
-    "charging-time/",
-    ChargingTimePredictionView.as_view()),
+        "charging-time/",
+        ChargingTimePredictionView.as_view()
+    ),
 
+    path(
+        "demand-forecast/",
+        StationDemandForecastView.as_view(),
+        name="demand-forecast"
+    ),
+
+    path(
+        "retrain/",
+        RetrainMLModelsView.as_view(),
+        name="retrain-ml-models"
+    ),
 ]
+

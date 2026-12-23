@@ -40,17 +40,24 @@ function OperatorChargingPage() {
     };
   }, []);
 
-  const { data, loading, error, refresh } = useResource(loader);
+  const { data, setData, loading, error, refresh } = useResource(loader);
 
-  // Polling active sessions every 20 seconds while page is open
+  // Polling active sessions silently every 20 seconds while page is open
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (!document.hidden) {
-        refresh();
+    const interval = setInterval(async () => {
+      if (!document.hidden && data) {
+        try {
+          const result = await loader();
+          if (result) {
+            setData(result);
+          }
+        } catch {
+          // Silent catch for background poll
+        }
       }
     }, 20000);
     return () => clearInterval(interval);
-  }, [refresh]);
+  }, [loader, data, setData]);
 
   // Live timer tick for client-side elapsed time update every 5 seconds
   const [nowSec, setNowSec] = useState(Math.floor(Date.now() / 1000));

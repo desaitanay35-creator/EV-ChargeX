@@ -112,6 +112,16 @@ class Trip(models.Model):
         blank=True
     )
 
+    suggested_stations_json = models.JSONField(
+        null=True,
+        blank=True
+    )
+
+    route_geometry = models.JSONField(
+        null=True,
+        blank=True
+    )
+
     trip_status = models.CharField(
         max_length=20,
         choices=STATUS,
